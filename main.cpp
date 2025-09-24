@@ -44,15 +44,15 @@ int main(int argc, char* argv[])
 
     // Resize
     const auto source = std::make_shared<Image>(width, height, yuv_buffer, free_jpeg_memory);
-    // const auto resizer = std::make_shared<ResizerSW>(width, height, 1280, 720);
-    //
-    // const auto dest = resizer->resize_yv12(source);
-    // if (!dest) {
-    //     exit(1);
-    // }
+    const auto resizer = std::make_shared<ResizerSW>(width, height, 1280, 720);
+
+    const auto dest = resizer->resize_yv12(source);
+    if (!dest) {
+        exit(1);
+    }
 
     // Write output file
-    write_output(source);
+    write_output(dest);
 
     return 0;
 }

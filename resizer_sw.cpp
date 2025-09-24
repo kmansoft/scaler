@@ -64,12 +64,10 @@ std::shared_ptr<Image> ResizerSW::resize_yv12(const std::shared_ptr<Image>& sour
     const auto dst_size = Image::image_size(dst_width_, dst_height_);
     const auto dst_data = static_cast<uint8_t*>(malloc(dst_size));
 
-    uint8_t* dst_plane[4] = {
-        dst_data,
-        dst_data + dst_width_ * dst_height_,
-        dst_data + dst_width_ * dst_height_ + dst_width_ / 2 * dst_height_ / 2,
-        nullptr,
-    };
+    uint8_t* dst_plane[4] = {};
+    dst_plane[0] = dst_data;
+    dst_plane[1] = dst_plane[0] + dst_width_ * dst_height_;
+    dst_plane[2] = dst_plane[1] + dst_width_ / 2 * dst_height_ / 2;
     int dst_linesize[4] = {
         dst_width_,
         dst_width_ / 2,

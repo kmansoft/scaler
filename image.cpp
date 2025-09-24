@@ -22,7 +22,7 @@ void Image::get_planes(const uint8_t* plane[4], int offset[4])
 
     plane[0] = ptr_;
     plane[1] = ptr_ + y_size;
-    plane[2] = ptr_ + uv_size;
+    plane[2] = ptr_ + y_size + uv_size;
     plane[3] = nullptr;
 
     offset[0] = 0;
