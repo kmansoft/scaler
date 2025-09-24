@@ -19,7 +19,7 @@ void std_free_func(uint8_t* ptr)
 }
 
 ResizerSW::ResizerSW(int src_width, int src_height,
-                     int dst_width, int dst_height)
+                     int dst_width, int dst_height, int type)
     : Resizer(src_width, src_height, dst_width, dst_height),
       src_width_(src_width), src_height_(src_height),
       dst_width_(dst_width), dst_height_(dst_height)
@@ -30,7 +30,7 @@ ResizerSW::ResizerSW(int src_width, int src_height,
                                   dst_width,
                                   dst_height,
                                   AV_PIX_FMT_YUV420P,
-                                  SWS_BILINEAR,
+                                  type,
                                   nullptr,
                                   nullptr,
                                   nullptr
@@ -50,7 +50,7 @@ std::shared_ptr<Image> ResizerSW::resize_yv12(const std::shared_ptr<Image>& sour
         return {};
     }
 
-    const uint8_t* src_plane[4] = {};
+    uint8_t* src_plane[4] = {};
     int src_offset[4] = {};
     source->get_planes(src_plane, src_offset);
 

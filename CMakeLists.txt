@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.22)
 
-project(scalertest)
+project(scalertest CXX CUDA)
 
 add_executable(scalertest
 		main.cpp
@@ -14,9 +14,12 @@ add_executable(scalertest
 		image.cpp
 		resizer_sw.h
 		resizer_sw.cpp
+		cuda_resizer_impl.h
+		cuda_resizer_impl.cu
 )
 
 target_link_libraries(scalertest PRIVATE
 		turbojpeg
 		swscale
+		cuda
 )

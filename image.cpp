@@ -15,7 +15,7 @@ Image::~Image()
     }
 }
 
-void Image::get_planes(const uint8_t* plane[4], int offset[4])
+void Image::get_planes(uint8_t* plane[4], int offset[4])
 {
     int y_size = width_ * height_;
     int uv_size = (width_ / 2) * (height_ / 2);

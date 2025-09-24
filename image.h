@@ -22,7 +22,7 @@ public:
         return height_;
     }
 
-    void get_planes(const uint8_t* plane[4], int offset[4]);
+    void get_planes(uint8_t* plane[4], int offset[4]);
 
     static int image_size(int width, int height);
 

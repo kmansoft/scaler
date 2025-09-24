@@ -2,6 +2,8 @@
 
 #include "resizer.h"
 
+class CUDAImageResizer;
+
 class ResizerCUDA final : public Resizer
 {
 public:
@@ -16,4 +18,6 @@ private:
     int src_height_;
     int dst_width_;
     int dst_height_;
+
+    std::shared_ptr<CUDAImageResizer> impl_;
 };
