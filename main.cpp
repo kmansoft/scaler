@@ -68,6 +68,9 @@ int main(int argc, char* argv[])
     } else if (resizer_type == "cuda") {
         std::printf("Using CUDA resizer\n");
         resizer = std::make_shared<ResizerCUDA>(width, height, 1280, 720);
+    } else {
+        std::printf("Unknown resizer type: %s\n", resizer_type.c_str());
+        return 1;
     }
 
     const auto kIterationCount = 1000;
