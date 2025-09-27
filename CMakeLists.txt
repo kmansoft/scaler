@@ -18,8 +18,15 @@ add_executable(scalertest
 		cuda_resizer_impl.cu
 )
 
-target_link_libraries(scalertest PRIVATE
+target_include_directories(scalertest
+		PRIVATE
+		./nvidia_headers
+)
+
+target_link_libraries(scalertest
+		PRIVATE
 		turbojpeg
 		swscale
 		cuda
+		nvcuvid
 )

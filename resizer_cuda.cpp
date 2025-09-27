@@ -1,6 +1,8 @@
 #include "resizer_cuda.h"
 
 #include <cuda.h>
+#include <nvcuvid.h>
+
 #include <cstdio>
 #include "cuda_resizer_impl.h"
 #include "image.h"
@@ -11,6 +13,20 @@ namespace
 bool g_cuda_init_done = false;
 CUdevice g_cuda_device;
 CUcontext g_cuda_context;
+
+struct CodecWithName
+{
+    const cudaVideoCodec codec;
+    const char* const name;
+};
+
+CodecWithName g_codec_list[] = {
+    { cudaVideoCodec_VP8, "VP8" },
+    { cudaVideoCodec_VP9, "VP9" },
+    { cudaVideoCodec_H264, "H264" },
+    { cudaVideoCodec_HEVC, "HEVC" },
+    { cudaVideoCodec_AV1, "AV1" }
+};
 
 void cuda_init_once()
 {
@@ -45,6 +61,23 @@ void cuda_init_once()
     if (cuCtxSetCurrent(g_cuda_context) != CUDA_SUCCESS) {
         printf("Error setting CUDA context\n");
         exit(1);
+    }
+
+    for (const auto& codec : g_codec_list) {
+        CUVIDDECODECAPS decodeCaps = {};
+        decodeCaps.eCodecType = codec.codec;
+        decodeCaps.eChromaFormat = cudaVideoChromaFormat_420;
+        decodeCaps.nBitDepthMinus8 = 0; // 8-bit
+
+        CUresult result = cuvidGetDecoderCaps(&decodeCaps);
+
+        if (result == CUDA_SUCCESS && decodeCaps.bIsSupported) {
+            printf("Codec supported: %4s, max_width=%d, max_height=%d, num_decoder=%d\n",
+                   codec.name,
+                   decodeCaps.nMaxWidth,
+                   decodeCaps.nMaxHeight,
+                   decodeCaps.nNumNVDECs);
+        }
     }
 }
 
