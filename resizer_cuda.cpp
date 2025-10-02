@@ -5,6 +5,7 @@
 
 #include <cstdio>
 #include "cuda_resizer_bilinear_impl.h"
+#include "cuda_resizer_bicubic_impl.h"
 #include "image.h"
 
 namespace
@@ -89,7 +90,8 @@ void free_output_image(uint8_t* ptr)
 }
 
 ResizerCUDA::ResizerCUDA(int src_width, int src_height,
-                         int dst_width, int dst_height)
+                         int dst_width, int dst_height,
+                         Algo algo)
     : Resizer(src_width, src_height, dst_width, dst_height),
       src_width_(src_width), src_height_(src_height),
       dst_width_(dst_width), dst_height_(dst_height)
@@ -99,7 +101,11 @@ ResizerCUDA::ResizerCUDA(int src_width, int src_height,
     const auto src_size = src_width * src_height * 3 / 2;
     const auto dst_size = dst_width * dst_height * 3 / 2;
 
-    impl_ = std::make_shared<CUDAImageResizerBilinear>(src_size, dst_size);
+    if (algo == Algo::kBilinear) {
+        impl_ = std::make_shared<CUDAImageResizerBilinear>(src_size, dst_size);
+    } else if (algo == Algo::kBicubic) {
+        impl_ = std::make_shared<CUDAImageResizerBicubic>(src_size, dst_size);
+    }
 }
 
 ResizerCUDA::~ResizerCUDA()

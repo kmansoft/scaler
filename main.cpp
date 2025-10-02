@@ -65,9 +65,12 @@ int main(int argc, char* argv[])
     } else if (resizer_type == "sw_bicubic") {
         std::printf("Using SW resizer with BICUBIC filtering\n");
         resizer = std::make_shared<ResizerSW>(width, height, 1280, 720, SWS_BICUBIC);
-    } else if (resizer_type == "cuda") {
-        std::printf("Using CUDA resizer\n");
-        resizer = std::make_shared<ResizerCUDA>(width, height, 1280, 720);
+    } else if (resizer_type == "cuda_bilinear") {
+        std::printf("Using CUDA resizer with BILINEAR filtering\n");
+        resizer = std::make_shared<ResizerCUDA>(width, height, 1280, 720, ResizerCUDA::Algo::kBilinear);
+    } else if (resizer_type == "cuda_bicubic") {
+        std::printf("Using CUDA resizer with BICIBIC filtering\n");
+        resizer = std::make_shared<ResizerCUDA>(width, height, 1280, 720, ResizerCUDA::Algo::kBicubic);
     } else {
         std::printf("Unknown resizer type: %s\n", resizer_type.c_str());
         return 1;
@@ -83,19 +86,25 @@ int main(int argc, char* argv[])
         }
 
         g_image_list.push_back(dest);
-
-        if (i == 0 && false) {
-            write_output(dest);
-        }
     }
 
     const auto ms1 = std::chrono::steady_clock::now();
 
-    const auto time_taken_usec = std::chrono::duration_cast<std::chrono::microseconds>(ms1 - ms0).count();
+    const auto time_taken_usec = static_cast<double>(std::chrono::duration_cast<std::chrono::microseconds>(ms1 - ms0).count());
     const auto time_per_usec = time_taken_usec / kIterationCount;
 
     std::printf("Time total for %d iterations: %.2f\n", kIterationCount, time_taken_usec / 1000.0);
     std::printf("Time per iteration: %.2f ms\n", time_per_usec / 1000.0);
+
+    {
+        const auto dest = resizer->resize_yv12(source);
+        if (!dest) {
+            exit(1);
+        }
+
+        g_image_list.push_back(dest);
+        write_output(dest);
+    }
 
     return 0;
 }

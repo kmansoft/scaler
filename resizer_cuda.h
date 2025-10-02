@@ -7,8 +7,14 @@ class CUDAImageResizer;
 class ResizerCUDA final : public Resizer
 {
 public:
+    enum class Algo
+    {
+        kBilinear, kBicubic
+    };
+
     ResizerCUDA(int src_width, int src_height,
-                int dst_width, int dst_height);
+                int dst_width, int dst_height,
+                Algo algo);
     ~ResizerCUDA() override;
 
     std::shared_ptr<Image> resize_yv12(const std::shared_ptr<Image>& source) override;

@@ -14,8 +14,10 @@ add_executable(scalertest
 		image.cpp
 		resizer_sw.h
 		resizer_sw.cpp
-        cuda_resizer_bilinear_impl.h
-        cuda_resizer_bilinear_impl.cu
+		cuda_resizer_bicubic_impl.h
+		cuda_resizer_bicubic_impl.cu
+		cuda_resizer_bilinear_impl.h
+		cuda_resizer_bilinear_impl.cu
 		cuda_resizer_impl.h
 )
 
