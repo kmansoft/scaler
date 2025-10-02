@@ -1,9 +1,9 @@
-#include "cuda_resizer_impl.h"
+#include "cuda_resizer_bilinear_impl.h"
 
 #include <cstdio>
 #include <cuda.h>
 
-__global__ void resize_yuv420_kernel(
+__global__ void resize_yuv420_kernel_bilinear(
     uint8_t* src_buffer, uint8_t* dst_buffer,
     int src_width, int src_height,
     int dst_width, int dst_height,
@@ -98,7 +98,7 @@ __global__ void resize_yuv420_kernel(
     }
 }
 
-CUDAImageResizer::CUDAImageResizer(size_t max_src_buffer_size, size_t max_dst_buffer_size)
+CUDAImageResizerBilinear::CUDAImageResizerBilinear(size_t max_src_buffer_size, size_t max_dst_buffer_size)
 {
     max_src_size = max_src_buffer_size;
     max_dst_size = max_dst_buffer_size;
@@ -113,7 +113,7 @@ CUDAImageResizer::CUDAImageResizer(size_t max_src_buffer_size, size_t max_dst_bu
     }
 }
 
-CUDAImageResizer::~CUDAImageResizer()
+CUDAImageResizerBilinear::~CUDAImageResizerBilinear()
 {
     if (d_src_buffer) {
         cudaFree(d_src_buffer);
@@ -123,9 +123,9 @@ CUDAImageResizer::~CUDAImageResizer()
     }
 }
 
-bool CUDAImageResizer::resizeYUV420(uint8_t* src_yuv_buffer, uint8_t* dst_yuv_buffer,
-                                    int src_width, int src_height,
-                                    int dst_width, int dst_height)
+bool CUDAImageResizerBilinear::resizeYUV420(uint8_t* src_yuv_buffer, uint8_t* dst_yuv_buffer,
+                                            int src_width, int src_height,
+                                            int dst_width, int dst_height)
 {
 
     // Calculate buffer sizes
@@ -148,8 +148,9 @@ bool CUDAImageResizer::resizeYUV420(uint8_t* src_yuv_buffer, uint8_t* dst_yuv_bu
 
     // Copy source data to GPU
     cudaError_t cuda_result = cudaMemcpy(d_src_buffer,
-                                           src_yuv_buffer,
-                                           src_total_size, cudaMemcpyHostToDevice);
+                                         src_yuv_buffer,
+                                         src_total_size,
+                                         cudaMemcpyHostToDevice);
     if (cuda_result != cudaSuccess) {
         fprintf(stderr, "CUDA memcpy to device failed: %d\n", cuda_result);
         return false;
@@ -165,7 +166,7 @@ bool CUDAImageResizer::resizeYUV420(uint8_t* src_yuv_buffer, uint8_t* dst_yuv_bu
                   (dst_height + blockSize.y - 1) / blockSize.y);
 
     // Launch resize kernel
-    resize_yuv420_kernel<<<gridSize, blockSize>>>(
+    resize_yuv420_kernel_bilinear<<<gridSize, blockSize>>>(
         d_src_buffer,
         d_dst_buffer,
         src_width,
@@ -198,9 +199,9 @@ bool CUDAImageResizer::resizeYUV420(uint8_t* src_yuv_buffer, uint8_t* dst_yuv_bu
 
     // Copy result back to host
     cuda_result = cudaMemcpy(dst_yuv_buffer,
-                                  d_dst_buffer,
-                                  dst_total_size,
-                                  cudaMemcpyDeviceToHost);
+                             d_dst_buffer,
+                             dst_total_size,
+                             cudaMemcpyDeviceToHost);
     if (cuda_result != cudaSuccess) {
         fprintf(stderr, "CUDA memcpy to host failed: %d\n", cuda_result);
         return false;

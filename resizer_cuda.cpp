@@ -4,7 +4,7 @@
 #include <nvcuvid.h>
 
 #include <cstdio>
-#include "cuda_resizer_impl.h"
+#include "cuda_resizer_bilinear_impl.h"
 #include "image.h"
 
 namespace
@@ -99,7 +99,7 @@ ResizerCUDA::ResizerCUDA(int src_width, int src_height,
     const auto src_size = src_width * src_height * 3 / 2;
     const auto dst_size = dst_width * dst_height * 3 / 2;
 
-    impl_ = std::make_shared<CUDAImageResizer>(src_size, dst_size);
+    impl_ = std::make_shared<CUDAImageResizerBilinear>(src_size, dst_size);
 }
 
 ResizerCUDA::~ResizerCUDA()
