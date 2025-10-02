@@ -11,7 +11,7 @@ __global__ void resize_yuv420_kernel_bilinear(
     size_t dst_y_offset, size_t dst_u_offset, size_t dst_v_offset,
     float scale_x, float scale_y)
 {
-    int dst_x = blockIdx.x * blockDim.x + threadIdx.x;
+    int dst_x_coord = blockIdx.x * blockDim.x + threadIdx.x;
     int dst_y_coord = blockIdx.y * blockDim.y + threadIdx.y;
 
     // Get plane pointers
@@ -24,8 +24,8 @@ __global__ void resize_yuv420_kernel_bilinear(
     auto dst_v = dst_buffer + dst_v_offset;
 
     // Process Y plane (full resolution)
-    if (dst_x < dst_width && dst_y_coord < dst_height) {
-        float src_x_f = dst_x * scale_x;
+    if (dst_x_coord < dst_width && dst_y_coord < dst_height) {
+        float src_x_f = dst_x_coord * scale_x;
         float src_y_f = dst_y_coord * scale_y;
 
         // Bilinear interpolation for Y plane
@@ -47,11 +47,11 @@ __global__ void resize_yuv420_kernel_bilinear(
                              p10 * (1 - wx) * wy +
                              p11 * wx * wy;
 
-        dst_y[dst_y_coord * dst_width + dst_x] = (uint8_t)(interpolated + 0.5f);
+        dst_y[dst_y_coord * dst_width + dst_x_coord] = (uint8_t)(interpolated + 0.5f);
     }
 
     // Process U and V planes (quarter resolution)
-    int chroma_dst_x = dst_x / 2;
+    int chroma_dst_x = dst_x_coord / 2;
     int chroma_dst_y = dst_y_coord / 2;
     int chroma_dst_width = dst_width / 2;
     int chroma_dst_height = dst_height / 2;

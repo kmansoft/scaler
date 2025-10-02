@@ -22,7 +22,7 @@ __global__ void resize_yuv420_kernel_bicubic(
     size_t dst_y_offset, size_t dst_u_offset, size_t dst_v_offset,
     float scale_x, float scale_y)
 {
-    int dst_x = blockIdx.x * blockDim.x + threadIdx.x;
+    int dst_x_coord = blockIdx.x * blockDim.x + threadIdx.x;
     int dst_y_coord = blockIdx.y * blockDim.y + threadIdx.y;
 
     // Get plane pointers
@@ -35,8 +35,8 @@ __global__ void resize_yuv420_kernel_bicubic(
     auto dst_v = dst_buffer + dst_v_offset;
 
     // Process Y plane (full resolution)
-    if (dst_x < dst_width && dst_y_coord < dst_height) {
-        float src_x_f = dst_x * scale_x;
+    if (dst_x_coord < dst_width && dst_y_coord < dst_height) {
+        float src_x_f = dst_x_coord * scale_x;
         float src_y_f = dst_y_coord * scale_y;
 
         // Bicubic interpolation for Y plane
@@ -64,11 +64,11 @@ __global__ void resize_yuv420_kernel_bicubic(
             }
         }
 
-        dst_y[dst_y_coord * dst_width + dst_x] = (uint8_t)fmaxf(0.0f, fminf(255.0f, sum + 0.5f));
+        dst_y[dst_y_coord * dst_width + dst_x_coord] = (uint8_t)max(0, min((int)(sum + 0.5f), 255));
     }
 
     // Process U and V planes (quarter resolution)
-    int chroma_dst_x = dst_x / 2;
+    int chroma_dst_x = dst_x_coord / 2;
     int chroma_dst_y = dst_y_coord / 2;
     int chroma_dst_width = dst_width / 2;
     int chroma_dst_height = dst_height / 2;
@@ -104,7 +104,7 @@ __global__ void resize_yuv420_kernel_bicubic(
         }
 
         dst_u[chroma_dst_y * chroma_dst_width + chroma_dst_x] = 
-            (uint8_t)fmaxf(0.0f, fminf(255.0f, u_sum + 0.5f));
+            (uint8_t)max(0, min((int)(u_sum + 0.5f), 255));
 
         // V plane bicubic interpolation
         float v_sum = 0.0f;
@@ -125,7 +125,7 @@ __global__ void resize_yuv420_kernel_bicubic(
         }
 
         dst_v[chroma_dst_y * chroma_dst_width + chroma_dst_x] = 
-            (uint8_t)fmaxf(0.0f, fminf(255.0f, v_sum + 0.5f));
+            (uint8_t)max(0, min((int)(v_sum + 0.5f), 255));
     }
 }
 
