@@ -19,6 +19,10 @@ add_executable(scalertest
 		cuda_resizer_bilinear_impl.h
 		cuda_resizer_bilinear_impl.cu
 		cuda_resizer_impl.h
+		NVidiaMemoryBlock.h
+		NVidiaMemoryBlock.cpp
+		NVidiaMemoryPool.h
+		NVidiaMemoryPool.cpp
 )
 
 target_include_directories(scalertest

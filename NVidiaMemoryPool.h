@@ -10,6 +10,9 @@ namespace nvidia
 
 class NVidiaMemoryBlock;
 
+// Manages allocations of memory blocks on the devices. When freeing, blocks are placed into a cache (up to a certain count)
+// and allocations are first fulfilled from this cache.
+
 class NVidiaMemoryPool : public std::enable_shared_from_this<NVidiaMemoryPool>
 {
 public:

@@ -8,6 +8,8 @@ namespace nvidia
 
 class NVidiaMemoryPool;
 
+// Represents a memory block allocated on the NVIDIA device. Move-only semantics.
+
 class NVidiaMemoryBlock
 {
 public:
@@ -24,7 +26,7 @@ public:
     NVidiaMemoryBlock(NVidiaMemoryBlock&& other) noexcept;
     NVidiaMemoryBlock& operator=(NVidiaMemoryBlock&& other) noexcept;
 
-    [[nodiscard]] operator bool() const
+    [[nodiscard]] explicit operator bool() const
     {
         return ptr_ != 0;
     }
@@ -32,6 +34,11 @@ public:
     [[nodiscard]] CUdeviceptr device_ptr() const
     {
         return ptr_;
+    }
+
+    [[nodiscard]] void* void_ptr() const
+    {
+        return reinterpret_cast<void*>(ptr_);
     }
 
 private:

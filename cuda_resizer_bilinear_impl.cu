@@ -1,10 +1,11 @@
 #include "cuda_resizer_bilinear_impl.h"
+#include "NVidiaMemoryPool.h"
 
 #include <cstdio>
 #include <cuda.h>
 
 __global__ void resize_yuv420_kernel_bilinear(
-    uint8_t* src_buffer, uint8_t* dst_buffer,
+    const uint8_t* src_buffer, uint8_t* dst_buffer,
     int src_width, int src_height,
     int dst_width, int dst_height,
     size_t src_y_offset, size_t src_u_offset, size_t src_v_offset,
@@ -98,14 +99,15 @@ __global__ void resize_yuv420_kernel_bilinear(
     }
 }
 
-CUDAImageResizerBilinear::CUDAImageResizerBilinear(size_t max_src_buffer_size, size_t max_dst_buffer_size)
+CUDAImageResizerBilinear::CUDAImageResizerBilinear(const std::shared_ptr<nvidia::NVidiaMemoryPool>& pool,
+    size_t max_src_buffer_size, size_t max_dst_buffer_size)
 {
     max_src_size = max_src_buffer_size;
     max_dst_size = max_dst_buffer_size;
 
     // Allocate GPU buffers
-    cudaMalloc(&d_src_buffer, max_src_size);
-    cudaMalloc(&d_dst_buffer, max_dst_size);
+    d_src_buffer = pool->allocate(max_src_size);
+    d_dst_buffer = pool->allocate(max_dst_size);
 
     if (!d_src_buffer || !d_dst_buffer) {
         printf("CUDA memory allocation failed\n");
@@ -115,12 +117,6 @@ CUDAImageResizerBilinear::CUDAImageResizerBilinear(size_t max_src_buffer_size, s
 
 CUDAImageResizerBilinear::~CUDAImageResizerBilinear()
 {
-    if (d_src_buffer) {
-        cudaFree(d_src_buffer);
-    }
-    if (d_dst_buffer) {
-        cudaFree(d_dst_buffer);
-    }
 }
 
 bool CUDAImageResizerBilinear::resizeYUV420(uint8_t* src_yuv_buffer, uint8_t* dst_yuv_buffer,
@@ -147,7 +143,7 @@ bool CUDAImageResizerBilinear::resizeYUV420(uint8_t* src_yuv_buffer, uint8_t* ds
     size_t dst_v_offset = dst_u_offset + (dst_width * dst_height / 4);
 
     // Copy source data to GPU
-    cudaError_t cuda_result = cudaMemcpy(d_src_buffer,
+    cudaError_t cuda_result = cudaMemcpy(d_src_buffer.void_ptr(),
                                          src_yuv_buffer,
                                          src_total_size,
                                          cudaMemcpyHostToDevice);
@@ -167,8 +163,8 @@ bool CUDAImageResizerBilinear::resizeYUV420(uint8_t* src_yuv_buffer, uint8_t* ds
 
     // Launch resize kernel
     resize_yuv420_kernel_bilinear<<<gridSize, blockSize>>>(
-        d_src_buffer,
-        d_dst_buffer,
+        reinterpret_cast<const uint8_t*>(d_src_buffer.void_ptr()),
+        reinterpret_cast<uint8_t*>(d_dst_buffer.void_ptr()),
         src_width,
         src_height,
         dst_width,
@@ -199,7 +195,7 @@ bool CUDAImageResizerBilinear::resizeYUV420(uint8_t* src_yuv_buffer, uint8_t* ds
 
     // Copy result back to host
     cuda_result = cudaMemcpy(dst_yuv_buffer,
-                             d_dst_buffer,
+                             d_dst_buffer.void_ptr(),
                              dst_total_size,
                              cudaMemcpyDeviceToHost);
     if (cuda_result != cudaSuccess) {

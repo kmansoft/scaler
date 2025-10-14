@@ -21,7 +21,7 @@ public:
     explicit TempContext(CUcontext context);
     ~TempContext();
 
-    [[nodiscard]] operator bool() const
+    [[nodiscard]] explicit operator bool() const
     {
         return pushed_;
     }
@@ -51,7 +51,7 @@ TempContext::~TempContext()
 namespace nvidia
 {
 NVidiaMemoryPool::NVidiaMemoryPool()
-    : context_(nullptr), stream_(nullptr),
+    : context_(nullptr),
       metrics_alloc_all_(0), metrics_alloc_hit_(0), metrics_free_all_(0), metrics_free_hit_(0)
 {
     init();
@@ -69,7 +69,7 @@ NVidiaMemoryPool::~NVidiaMemoryPool()
                     metrics_free_hit_);
 
         if (!cache_.empty()) {
-            TempContext temp(context_);
+            TempContext temp{ context_ };
             if (!temp) {
                 // WARNING
             } else {
@@ -79,6 +79,7 @@ NVidiaMemoryPool::~NVidiaMemoryPool()
                     }
                 }
             }
+            cache_.clear();
         }
         if (cuCtxDestroy(context_) != CUDA_SUCCESS) {
             // WARNING
@@ -91,7 +92,7 @@ NVidiaMemoryBlock NVidiaMemoryPool::allocate(size_t size)
 {
     std::lock_guard lock(mutex_);
 
-    if (context_ == nullptr) {
+    if (context_ == nullptr || size == 0) {
         return {};
     }
 
@@ -106,14 +107,15 @@ NVidiaMemoryBlock NVidiaMemoryPool::allocate(size_t size)
 
         for (auto iter = cache_.begin(); iter != end; ++iter) {
             if (iter->size == size) {
-                // Exact match
+                // Exact size match
                 NVidiaMemoryBlock block{ self, iter->ptr, iter->size };
                 cache_.erase(iter);
                 metrics_alloc_hit_ += 1;
                 return std::move(block);
-            } else if (iter->size > size) {
+            }
+            if (iter->size > size) {
                 // Sufficiently large
-                if (best == cache_.end() || iter->size < best->size) {
+                if (best == end || iter->size < best->size) {
                     // Use the smallest of all those
                     best = iter;
                 }
@@ -129,7 +131,7 @@ NVidiaMemoryBlock NVidiaMemoryPool::allocate(size_t size)
         }
     }
 
-    // Have to allocate a new one
+    // Couldn't find a usable memory block in the cache, have to allocate a new one
     TempContext temp(context_);
     if (!temp) {
         // ERROR
@@ -157,7 +159,7 @@ void NVidiaMemoryPool::free(CUdeviceptr ptr, size_t size)
 
     if (cache_.size() == kCacheSize) {
         // The cache is at max size, erase the oldest item
-        TempContext temp(context_);
+        TempContext temp{ context_ };
         if (!temp) {
             // ERROR
             return;

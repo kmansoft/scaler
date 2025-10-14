@@ -4,6 +4,13 @@
 
 class CUDAImageResizer;
 
+namespace nvidia
+{
+
+class NVidiaMemoryPool;
+
+}
+
 class ResizerCUDA final : public Resizer
 {
 public:
@@ -25,5 +32,6 @@ private:
     int dst_width_;
     int dst_height_;
 
+    std::shared_ptr<nvidia::NVidiaMemoryPool> pool_;
     std::shared_ptr<CUDAImageResizer> impl_;
 };
