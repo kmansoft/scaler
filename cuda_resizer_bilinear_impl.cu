@@ -163,8 +163,8 @@ bool CUDAImageResizerBilinear::resizeYUV420(uint8_t* src_yuv_buffer, uint8_t* ds
 
     // Launch resize kernel
     resize_yuv420_kernel_bilinear<<<gridSize, blockSize>>>(
-        reinterpret_cast<const uint8_t*>(d_src_buffer.void_ptr()),
-        reinterpret_cast<uint8_t*>(d_dst_buffer.void_ptr()),
+        d_src_buffer.uint8_ptr(),
+        d_dst_buffer.uint8_ptr(),
         src_width,
         src_height,
         dst_width,

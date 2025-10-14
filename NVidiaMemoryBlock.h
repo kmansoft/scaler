@@ -41,6 +41,11 @@ public:
         return reinterpret_cast<void*>(ptr_);
     }
 
+    [[nodiscard]] uint8_t* uint8_ptr() const
+    {
+        return reinterpret_cast<uint8_t*>(ptr_);
+    }
+
 private:
     std::shared_ptr<NVidiaMemoryPool> pool_;
     CUdeviceptr ptr_;
