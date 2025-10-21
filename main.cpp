@@ -92,24 +92,37 @@ int main(int argc, char* argv[])
 
     write_output(source, "source.jpeg");
 
+
+    int output_width = 1280;
+    int output_height = 720;
+
+    if (reduce_width) {
+        output_width = 1024;
+        printf("Reducing output width to %d\n", output_width);
+    }
+    if (reduce_height) {
+        output_height = 480;
+        printf("Reducing output height to %d\n", output_height);
+    }
+
     if (resizer_type == "sw_bilinear") {
         std::printf("Using SW resizer with BILINEAR filtering\n");
-        resizer = std::make_shared<ResizerSW>(width, height, 1280, 720, SWS_BILINEAR);
+        resizer = std::make_shared<ResizerSW>(width, height, output_width, output_height, SWS_BILINEAR);
     } else if (resizer_type == "sw_bicubic") {
         std::printf("Using SW resizer with BICUBIC filtering\n");
-        resizer = std::make_shared<ResizerSW>(width, height, 1280, 720, SWS_BICUBIC);
+        resizer = std::make_shared<ResizerSW>(width, height, output_width, output_height, SWS_BICUBIC);
     } else if (resizer_type == "sw_lanczos") {
         std::printf("Using SW resizer with BICUBIC filtering\n");
-        resizer = std::make_shared<ResizerSW>(width, height, 1280, 720, SWS_LANCZOS);
+        resizer = std::make_shared<ResizerSW>(width, height, output_width, output_height, SWS_LANCZOS);
     } else if (resizer_type == "cuda_bilinear") {
         std::printf("Using CUDA resizer with BILINEAR filtering\n");
-        resizer = std::make_shared<ResizerCUDA>(width, height, 1280, 720, ResizerCUDA::Algo::kBilinear);
+        resizer = std::make_shared<ResizerCUDA>(width, height, output_width, output_height, ResizerCUDA::Algo::kBilinear);
     } else if (resizer_type == "cuda_bicubic") {
         std::printf("Using CUDA resizer with BICIBIC filtering\n");
-        resizer = std::make_shared<ResizerCUDA>(width, height, 1280, 720, ResizerCUDA::Algo::kBicubic);
+        resizer = std::make_shared<ResizerCUDA>(width, height, output_width, output_height, ResizerCUDA::Algo::kBicubic);
     } else if (resizer_type == "cuda_lanczos") {
         std::printf("Using CUDA resizer with LANCZOS filtering\n");
-        resizer = std::make_shared<ResizerCUDA>(width, height, 1280, 720, ResizerCUDA::Algo::kLanczos);
+        resizer = std::make_shared<ResizerCUDA>(width, height, output_width, output_height, ResizerCUDA::Algo::kLanczos);
     } else {
         std::printf("Unknown resizer type: %s\n", resizer_type.c_str());
         return 1;
