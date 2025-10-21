@@ -22,7 +22,7 @@ __global__ void resize_nv12_kernel_bicubic(
     int dst_width, int dst_height,
     size_t src_y_offset, size_t src_uv_offset,
     size_t dst_y_offset, size_t dst_uv_offset,
-    float scale_x, float scale_y)
+    float crop_offset_x, float crop_offset_y, float inv_scale)
 {
     int dst_x_coord = blockIdx.x * blockDim.x + threadIdx.x;
     int dst_y_coord = blockIdx.y * blockDim.y + threadIdx.y;
@@ -36,8 +36,9 @@ __global__ void resize_nv12_kernel_bicubic(
 
     // Process Y plane (full resolution)
     if (dst_x_coord < dst_width && dst_y_coord < dst_height) {
-        float src_x_f = dst_x_coord * scale_x;
-        float src_y_f = dst_y_coord * scale_y;
+        // Map destination coordinate to source with aspect-ratio-preserving crop
+        float src_x_f = (dst_x_coord + crop_offset_x) * inv_scale;
+        float src_y_f = (dst_y_coord + crop_offset_y) * inv_scale;
 
         // Bicubic interpolation for Y plane
         int x_base = (int)floorf(src_x_f) - 1;
@@ -76,8 +77,9 @@ __global__ void resize_nv12_kernel_bicubic(
     int chroma_src_height = src_height / 2;
 
     if (chroma_dst_x < chroma_dst_width && chroma_dst_y < chroma_dst_height) {
-        float src_chroma_x = chroma_dst_x * scale_x;
-        float src_chroma_y = chroma_dst_y * scale_y;
+        // Map destination coordinate to source with aspect-ratio-preserving crop
+        float src_chroma_x = (chroma_dst_x + crop_offset_x / 2.0f) * inv_scale;
+        float src_chroma_y = (chroma_dst_y + crop_offset_y / 2.0f) * inv_scale;
 
         int x_base = (int)floorf(src_chroma_x) - 1;
         int y_base = (int)floorf(src_chroma_y) - 1;
@@ -180,9 +182,16 @@ bool CUDAImageResizerBicubic::resizeNV12(uint8_t* src_nv12_buffer, uint8_t* dst_
         return false;
     }
 
-    // Calculate scaling factors
-    float scale_x = (float)src_width / (float)dst_width;
-    float scale_y = (float)src_height / (float)dst_height;
+    // Calculate aspect-ratio-preserving scale and crop offsets
+    float scale_x_factor = (float)dst_width / (float)src_width;
+    float scale_y_factor = (float)dst_height / (float)src_height;
+    float scale_factor = fmaxf(scale_x_factor, scale_y_factor); // Use larger scale to fill output
+
+    float scaled_width = src_width * scale_factor;
+    float scaled_height = src_height * scale_factor;
+    float crop_offset_x = (scaled_width - dst_width) / 2.0f;
+    float crop_offset_y = (scaled_height - dst_height) / 2.0f;
+    float inv_scale = 1.0f / scale_factor;
 
     // Set up kernel launch parameters
     dim3 blockSize(16, 16);
@@ -201,8 +210,9 @@ bool CUDAImageResizerBicubic::resizeNV12(uint8_t* src_nv12_buffer, uint8_t* dst_
         src_uv_offset,
         dst_y_offset,
         dst_uv_offset,
-        scale_x,
-        scale_y
+        crop_offset_x,
+        crop_offset_y,
+        inv_scale
         );
 
     // Check for kernel launch errors
