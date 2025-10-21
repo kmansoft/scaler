@@ -6,6 +6,7 @@
 #include <chrono>
 #include <cstdio>
 #include <string>
+#include <cstring>
 
 extern "C" {
 
@@ -22,38 +23,68 @@ void write_output(const std::shared_ptr<Image>& image, const char* filename)
     image->get_planes(plane, offset);
 
     if (!encodeNV12ToJPEG(plane[0],
-                         image->get_width(),
-                         image->get_height(),
-                         offset[0],
-                         offset[1],
-                         filename)) {
+                          image->get_width(),
+                          image->get_height(),
+                          offset[0],
+                          offset[1],
+                          filename)) {
         printf("Error writing output image\n");
         exit(1);
     }
 }
 
+void usage_and_exit()
+{
+    printf("Usage: scalertest [-w] [-h] type input_jpeg\n");
+    exit(1);
+}
+
 int main(int argc, char* argv[])
 {
     if (argc != 3) {
-        printf("Usage: scalertest type input_jpeg\n");
-        return 1;
     }
 
-    const std::string resizer_type = argv[1];
-    const auto source_file = argv[2];
+    bool reduce_width = false;
+    bool reduce_height = false;
+    std::string resizer_type;
+    std::string source_file;
+
+    for (int i = 1; i < argc; i += 1) {
+        const auto arg = argv[i];
+        if (arg && arg[0]) {
+            if (arg[0] == '-') {
+                if (std::strcmp(arg, "-w") == 0) {
+                    reduce_width = true;
+                } else if (std::strcmp(arg, "-h") == 0) {
+                    reduce_height = true;
+                } else {
+                    usage_and_exit();
+                }
+            } else if (resizer_type.empty()) {
+                resizer_type = arg;
+            } else if (source_file.empty()) {
+                source_file = arg;
+            } else {
+                usage_and_exit();
+            }
+        }
+    }
+
+    if (resizer_type.empty() || source_file.empty()) {
+        usage_and_exit();
+    }
 
     // Read input file
     uint8_t* nv12_buffer = nullptr;
     int width = 0, height = 0;
     size_t y_offset = 0, uv_offset = 0;
 
-    if (!readJPEGToNV12(source_file, &nv12_buffer, &width, &height, &y_offset, &uv_offset)) {
+    if (!readJPEGToNV12(source_file.c_str(), &nv12_buffer, &width, &height, &y_offset, &uv_offset)) {
         printf("Error reading input image\n");
         return 1;
     }
 
     printf("Read input image: width=%d, height=%d\n", width, height);
-
 
     // Resize
     const auto source = std::make_shared<Image>(width, height, nv12_buffer, free_image_memory);
@@ -67,6 +98,9 @@ int main(int argc, char* argv[])
     } else if (resizer_type == "sw_bicubic") {
         std::printf("Using SW resizer with BICUBIC filtering\n");
         resizer = std::make_shared<ResizerSW>(width, height, 1280, 720, SWS_BICUBIC);
+    } else if (resizer_type == "sw_lanczos") {
+        std::printf("Using SW resizer with BICUBIC filtering\n");
+        resizer = std::make_shared<ResizerSW>(width, height, 1280, 720, SWS_LANCZOS);
     } else if (resizer_type == "cuda_bilinear") {
         std::printf("Using CUDA resizer with BILINEAR filtering\n");
         resizer = std::make_shared<ResizerCUDA>(width, height, 1280, 720, ResizerCUDA::Algo::kBilinear);
@@ -92,7 +126,8 @@ int main(int argc, char* argv[])
 
     const auto ms1 = std::chrono::steady_clock::now();
 
-    const auto time_taken_usec = static_cast<double>(std::chrono::duration_cast<std::chrono::microseconds>(ms1 - ms0).count());
+    const auto time_taken_usec = static_cast<double>(std::chrono::duration_cast<std::chrono::microseconds>(ms1 - ms0).
+        count());
     const auto time_per_usec = time_taken_usec / kIterationCount;
 
     std::printf("Time total for %d iterations: %.2f\n", kIterationCount, time_taken_usec / 1000.0);
