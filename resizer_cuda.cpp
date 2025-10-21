@@ -116,7 +116,7 @@ ResizerCUDA::~ResizerCUDA()
 {
 }
 
-std::shared_ptr<Image> ResizerCUDA::resize_yv12(const std::shared_ptr<Image>& source)
+std::shared_ptr<Image> ResizerCUDA::resize_nv12(const std::shared_ptr<Image>& source)
 {
     uint8_t* src_plane[4] = {};
     int src_offset[4] = {};
@@ -125,7 +125,7 @@ std::shared_ptr<Image> ResizerCUDA::resize_yv12(const std::shared_ptr<Image>& so
     const auto dst_size = dst_width_ * dst_height_ * 3 / 2;
     const auto dst_ptr = static_cast<uint8_t*>(malloc(dst_size));
 
-    if (!impl_->resizeYUV420(src_plane[0], dst_ptr, src_width_, src_height_, dst_width_, dst_height_)) {
+    if (!impl_->resizeNV12(src_plane[0], dst_ptr, src_width_, src_height_, dst_width_, dst_height_)) {
         printf("CUDA resizer failed\n");
         return {};
     }

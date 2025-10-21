@@ -18,16 +18,15 @@ Image::~Image()
 void Image::get_planes(uint8_t* plane[4], int offset[4])
 {
     int y_size = width_ * height_;
-    int uv_size = (width_ / 2) * (height_ / 2);
 
     plane[0] = ptr_;
     plane[1] = ptr_ + y_size;
-    plane[2] = ptr_ + y_size + uv_size;
+    plane[2] = nullptr;
     plane[3] = nullptr;
 
     offset[0] = 0;
     offset[1] = y_size;
-    offset[2] = y_size + uv_size;
+    offset[2] = 0;
     offset[3] = 0;
 }
 

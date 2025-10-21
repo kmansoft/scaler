@@ -16,9 +16,9 @@ public:
 
     ~CUDAImageResizerBilinear() override;
 
-    bool resizeYUV420(uint8_t* src_yuv_buffer, uint8_t* dst_yuv_buffer,
-                      int src_width, int src_height,
-                      int dst_width, int dst_height) override;
+    bool resizeNV12(uint8_t* src_nv_buffer, uint8_t* dst_yuv_buffer,
+                    int src_width, int src_height,
+                    int dst_width, int dst_height) override;
 
 private:
     nvidia::NVidiaMemoryBlock d_src_buffer;

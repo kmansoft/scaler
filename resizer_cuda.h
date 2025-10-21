@@ -24,7 +24,7 @@ public:
                 Algo algo);
     ~ResizerCUDA() override;
 
-    std::shared_ptr<Image> resize_yv12(const std::shared_ptr<Image>& source) override;
+    std::shared_ptr<Image> resize_nv12(const std::shared_ptr<Image>& source) override;
 
 private:
     int src_width_;

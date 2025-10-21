@@ -4,12 +4,12 @@
 #include <cstdio>
 #include <cuda.h>
 
-__global__ void resize_yuv420_kernel_bilinear(
+__global__ void resize_nv12_kernel_bilinear(
     const uint8_t* src_buffer, uint8_t* dst_buffer,
     int src_width, int src_height,
     int dst_width, int dst_height,
-    size_t src_y_offset, size_t src_u_offset, size_t src_v_offset,
-    size_t dst_y_offset, size_t dst_u_offset, size_t dst_v_offset,
+    size_t src_y_offset, size_t src_uv_offset,
+    size_t dst_y_offset, size_t dst_uv_offset,
     float scale_x, float scale_y)
 {
     int dst_x_coord = blockIdx.x * blockDim.x + threadIdx.x;
@@ -17,12 +17,10 @@ __global__ void resize_yuv420_kernel_bilinear(
 
     // Get plane pointers
     auto src_y = src_buffer + src_y_offset;
-    auto src_u = src_buffer + src_u_offset;
-    auto src_v = src_buffer + src_v_offset;
+    auto src_uv = src_buffer + src_uv_offset;
 
     auto dst_y = dst_buffer + dst_y_offset;
-    auto dst_u = dst_buffer + dst_u_offset;
-    auto dst_v = dst_buffer + dst_v_offset;
+    auto dst_uv = dst_buffer + dst_uv_offset;
 
     // Process Y plane (full resolution)
     if (dst_x_coord < dst_width && dst_y_coord < dst_height) {
@@ -51,7 +49,7 @@ __global__ void resize_yuv420_kernel_bilinear(
         dst_y[dst_y_coord * dst_width + dst_x_coord] = (uint8_t)(interpolated + 0.5f);
     }
 
-    // Process U and V planes (quarter resolution)
+    // Process UV plane (quarter resolution, interleaved in NV12)
     int chroma_dst_x = dst_x_coord / 2;
     int chroma_dst_y = dst_y_coord / 2;
     int chroma_dst_width = dst_width / 2;
@@ -71,36 +69,36 @@ __global__ void resize_yuv420_kernel_bilinear(
         float wx = src_chroma_x - x0;
         float wy = src_chroma_y - y0;
 
-        // U plane interpolation
-        uint8_t u00 = src_u[y0 * chroma_src_width + x0];
-        uint8_t u01 = src_u[y0 * chroma_src_width + x1];
-        uint8_t u10 = src_u[y1 * chroma_src_width + x0];
-        uint8_t u11 = src_u[y1 * chroma_src_width + x1];
+        // U component interpolation (NV12: interleaved, U at even indices)
+        uint8_t u00 = src_uv[y0 * src_width + x0 * 2];
+        uint8_t u01 = src_uv[y0 * src_width + x1 * 2];
+        uint8_t u10 = src_uv[y1 * src_width + x0 * 2];
+        uint8_t u11 = src_uv[y1 * src_width + x1 * 2];
 
         float u_interpolated = u00 * (1 - wx) * (1 - wy) +
                                u01 * wx * (1 - wy) +
                                u10 * (1 - wx) * wy +
                                u11 * wx * wy;
 
-        dst_u[chroma_dst_y * chroma_dst_width + chroma_dst_x] = (uint8_t)(u_interpolated + 0.5f);
-
-        // V plane interpolation
-        uint8_t v00 = src_v[y0 * chroma_src_width + x0];
-        uint8_t v01 = src_v[y0 * chroma_src_width + x1];
-        uint8_t v10 = src_v[y1 * chroma_src_width + x0];
-        uint8_t v11 = src_v[y1 * chroma_src_width + x1];
+        // V component interpolation (NV12: interleaved, V at odd indices)
+        uint8_t v00 = src_uv[y0 * src_width + x0 * 2 + 1];
+        uint8_t v01 = src_uv[y0 * src_width + x1 * 2 + 1];
+        uint8_t v10 = src_uv[y1 * src_width + x0 * 2 + 1];
+        uint8_t v11 = src_uv[y1 * src_width + x1 * 2 + 1];
 
         float v_interpolated = v00 * (1 - wx) * (1 - wy) +
                                v01 * wx * (1 - wy) +
                                v10 * (1 - wx) * wy +
                                v11 * wx * wy;
 
-        dst_v[chroma_dst_y * chroma_dst_width + chroma_dst_x] = (uint8_t)(v_interpolated + 0.5f);
+        // Write interleaved UV to destination
+        dst_uv[chroma_dst_y * dst_width + chroma_dst_x * 2] = (uint8_t)(u_interpolated + 0.5f);
+        dst_uv[chroma_dst_y * dst_width + chroma_dst_x * 2 + 1] = (uint8_t)(v_interpolated + 0.5f);
     }
 }
 
 CUDAImageResizerBilinear::CUDAImageResizerBilinear(const std::shared_ptr<nvidia::NVidiaMemoryPool>& pool,
-    size_t max_src_buffer_size, size_t max_dst_buffer_size)
+                                                   size_t max_src_buffer_size, size_t max_dst_buffer_size)
 {
     max_src_size = max_src_buffer_size;
     max_dst_size = max_dst_buffer_size;
@@ -119,13 +117,13 @@ CUDAImageResizerBilinear::~CUDAImageResizerBilinear()
 {
 }
 
-bool CUDAImageResizerBilinear::resizeYUV420(uint8_t* src_yuv_buffer, uint8_t* dst_yuv_buffer,
-                                            int src_width, int src_height,
-                                            int dst_width, int dst_height)
+bool CUDAImageResizerBilinear::resizeNV12(uint8_t* src_nv12_buffer, uint8_t* dst_nv12_buffer,
+                                          int src_width, int src_height,
+                                          int dst_width, int dst_height)
 {
 
     // Calculate buffer sizes
-    size_t src_total_size = src_width * src_height * 3 / 2; // YUV420 is 1.5x Y plane
+    size_t src_total_size = src_width * src_height * 3 / 2; // NV12 is 1.5x Y plane
     size_t dst_total_size = dst_width * dst_height * 3 / 2;
 
     if (src_total_size > max_src_size || dst_total_size > max_dst_size) {
@@ -135,16 +133,14 @@ bool CUDAImageResizerBilinear::resizeYUV420(uint8_t* src_yuv_buffer, uint8_t* ds
 
     // Calculate plane offsets
     size_t src_y_offset = 0;
-    size_t src_u_offset = src_width * src_height;
-    size_t src_v_offset = src_u_offset + (src_width * src_height / 4);
+    size_t src_uv_offset = src_width * src_height;
 
     size_t dst_y_offset = 0;
-    size_t dst_u_offset = dst_width * dst_height;
-    size_t dst_v_offset = dst_u_offset + (dst_width * dst_height / 4);
+    size_t dst_uv_offset = dst_width * dst_height;
 
     // Copy source data to GPU
     cudaError_t cuda_result = cudaMemcpy(d_src_buffer.void_ptr(),
-                                         src_yuv_buffer,
+                                         src_nv12_buffer,
                                          src_total_size,
                                          cudaMemcpyHostToDevice);
     if (cuda_result != cudaSuccess) {
@@ -162,7 +158,7 @@ bool CUDAImageResizerBilinear::resizeYUV420(uint8_t* src_yuv_buffer, uint8_t* ds
                   (dst_height + blockSize.y - 1) / blockSize.y);
 
     // Launch resize kernel
-    resize_yuv420_kernel_bilinear<<<gridSize, blockSize>>>(
+    resize_nv12_kernel_bilinear<<<gridSize, blockSize>>>(
         d_src_buffer.uint8_ptr(),
         d_dst_buffer.uint8_ptr(),
         src_width,
@@ -170,11 +166,9 @@ bool CUDAImageResizerBilinear::resizeYUV420(uint8_t* src_yuv_buffer, uint8_t* ds
         dst_width,
         dst_height,
         src_y_offset,
-        src_u_offset,
-        src_v_offset,
+        src_uv_offset,
         dst_y_offset,
-        dst_u_offset,
-        dst_v_offset,
+        dst_uv_offset,
         scale_x,
         scale_y
         );
@@ -194,7 +188,7 @@ bool CUDAImageResizerBilinear::resizeYUV420(uint8_t* src_yuv_buffer, uint8_t* ds
     }
 
     // Copy result back to host
-    cuda_result = cudaMemcpy(dst_yuv_buffer,
+    cuda_result = cudaMemcpy(dst_nv12_buffer,
                              d_dst_buffer.void_ptr(),
                              dst_total_size,
                              cudaMemcpyDeviceToHost);

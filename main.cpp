@@ -15,19 +15,18 @@ extern "C" {
 
 std::vector<std::shared_ptr<Image>> g_image_list;
 
-void write_output(const std::shared_ptr<Image>& image)
+void write_output(const std::shared_ptr<Image>& image, const char* filename)
 {
     uint8_t* plane[4];
     int offset[4];
     image->get_planes(plane, offset);
 
-    if (!encodeYUVToJPEG(plane[0],
+    if (!encodeNV12ToJPEG(plane[0],
                          image->get_width(),
                          image->get_height(),
                          offset[0],
                          offset[1],
-                         offset[2],
-                         "output.jpeg")) {
+                         filename)) {
         printf("Error writing output image\n");
         exit(1);
     }
@@ -44,20 +43,23 @@ int main(int argc, char* argv[])
     const auto source_file = argv[2];
 
     // Read input file
-    uint8_t* yuv_buffer = nullptr;
+    uint8_t* nv12_buffer = nullptr;
     int width = 0, height = 0;
-    size_t y_offset = 0, u_offset = 0, v_offset = 0;
+    size_t y_offset = 0, uv_offset = 0;
 
-    if (!readJPEGToYUV420(source_file, &yuv_buffer, &width, &height, &y_offset, &u_offset, &v_offset)) {
+    if (!readJPEGToNV12(source_file, &nv12_buffer, &width, &height, &y_offset, &uv_offset)) {
         printf("Error reading input image\n");
         return 1;
     }
 
     printf("Read input image: width=%d, height=%d\n", width, height);
 
+
     // Resize
-    const auto source = std::make_shared<Image>(width, height, yuv_buffer, free_jpeg_memory);
+    const auto source = std::make_shared<Image>(width, height, nv12_buffer, free_image_memory);
     std::shared_ptr<Resizer> resizer;
+
+    write_output(source, "source.jpeg");
 
     if (resizer_type == "sw_bilinear") {
         std::printf("Using SW resizer with BILINEAR filtering\n");
@@ -80,7 +82,7 @@ int main(int argc, char* argv[])
     const auto ms0 = std::chrono::steady_clock::now();
 
     for (int i = 0; i < kIterationCount; i++) {
-        const auto dest = resizer->resize_yv12(source);
+        const auto dest = resizer->resize_nv12(source);
         if (!dest) {
             exit(1);
         }
@@ -97,13 +99,13 @@ int main(int argc, char* argv[])
     std::printf("Time per iteration: %.2f ms\n", time_per_usec / 1000.0);
 
     {
-        const auto dest = resizer->resize_yv12(source);
+        const auto dest = resizer->resize_nv12(source);
         if (!dest) {
             exit(1);
         }
 
         g_image_list.push_back(dest);
-        write_output(dest);
+        write_output(dest, "output.jpeg");
     }
 
     return 0;

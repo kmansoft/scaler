@@ -26,10 +26,10 @@ ResizerSW::ResizerSW(int src_width, int src_height,
 {
     sws_context_ = sws_getContext(src_width,
                                   src_height,
-                                  AV_PIX_FMT_YUV420P,
+                                  AV_PIX_FMT_NV12,
                                   dst_width,
                                   dst_height,
-                                  AV_PIX_FMT_YUV420P,
+                                  AV_PIX_FMT_NV12,
                                   type,
                                   nullptr,
                                   nullptr,
@@ -44,7 +44,7 @@ ResizerSW::~ResizerSW()
     }
 }
 
-std::shared_ptr<Image> ResizerSW::resize_yv12(const std::shared_ptr<Image>& source)
+std::shared_ptr<Image> ResizerSW::resize_nv12(const std::shared_ptr<Image>& source)
 {
     if (!sws_context_) {
         return {};
@@ -56,24 +56,20 @@ std::shared_ptr<Image> ResizerSW::resize_yv12(const std::shared_ptr<Image>& sour
 
     int src_linesize[4] = {
         src_width_,
-        src_width_ / 2,
-        src_width_ / 2,
+        src_width_,
+        0,
         0
     };
 
     const auto dst_size = Image::image_size(dst_width_, dst_height_);
     const auto dst_data = static_cast<uint8_t*>(malloc(dst_size));
 
-    uint8_t* dst_plane[4] = {};
+    uint8_t* dst_plane[2] = {};
     dst_plane[0] = dst_data;
     dst_plane[1] = dst_plane[0] + dst_width_ * dst_height_;
-    dst_plane[2] = dst_plane[1] + dst_width_ / 2 * dst_height_ / 2;
-    int dst_linesize[4] = {
-        dst_width_,
-        dst_width_ / 2,
-        dst_width_ / 2,
-        0
-    };
+    int dst_linesize[2] = {};
+    dst_linesize[0] = dst_width_;
+    dst_linesize[1] = dst_width_;
 
     int result = sws_scale(sws_context_,
                            src_plane,

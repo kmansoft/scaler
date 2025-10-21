@@ -12,5 +12,5 @@ public:
         int dst_width, int dst_height);
     virtual ~Resizer();
 
-    virtual std::shared_ptr<Image> resize_yv12(const std::shared_ptr<Image>& source) = 0;
+    virtual std::shared_ptr<Image> resize_nv12(const std::shared_ptr<Image>& source) = 0;
 };
