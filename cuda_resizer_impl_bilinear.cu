@@ -31,6 +31,11 @@ __global__ void resize_nv12_kernel_bilinear(
         // Bilinear interpolation for Y plane
         int x0 = (int)src_x_f;
         int y0 = (int)src_y_f;
+
+        // Clamp to valid source bounds
+        x0 = max(0, min(x0, src_width - 1));
+        y0 = max(0, min(y0, src_height - 1));
+
         int x1 = min(x0 + 1, src_width - 1);
         int y1 = min(y0 + 1, src_height - 1);
 
@@ -65,6 +70,11 @@ __global__ void resize_nv12_kernel_bilinear(
 
         int x0 = (int)src_chroma_x;
         int y0 = (int)src_chroma_y;
+
+        // Clamp to valid source bounds
+        x0 = max(0, min(x0, chroma_src_width - 1));
+        y0 = max(0, min(y0, chroma_src_height - 1));
+
         int x1 = min(x0 + 1, chroma_src_width - 1);
         int y1 = min(y0 + 1, chroma_src_height - 1);
 
