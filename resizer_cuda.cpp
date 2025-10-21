@@ -5,8 +5,9 @@
 
 #include <cstdio>
 
-#include "cuda_resizer_bilinear_impl.h"
-#include "cuda_resizer_bicubic_impl.h"
+#include "cuda_resizer_impl_bilinear.h"
+#include "cuda_resizer_impl_bicubic.h"
+#include "cuda_resizer_impl_lanczos.h"
 #include "image.h"
 #include "NVidiaMemoryPool.h"
 
@@ -109,6 +110,8 @@ ResizerCUDA::ResizerCUDA(int src_width, int src_height,
         impl_ = std::make_shared<CUDAImageResizerBilinear>(pool_, src_size, dst_size);
     } else if (algo == Algo::kBicubic) {
         impl_ = std::make_shared<CUDAImageResizerBicubic>(pool_, src_size, dst_size);
+    } else if (algo == Algo::kLanczos) {
+        impl_ = std::make_shared<CUDAImageResizerLanczos>(pool_, src_size, dst_size);
     }
 }
 

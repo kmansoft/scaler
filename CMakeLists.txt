@@ -14,10 +14,12 @@ add_executable(scalertest
 		image.cpp
 		resizer_sw.h
 		resizer_sw.cpp
-		cuda_resizer_bicubic_impl.h
-		cuda_resizer_bicubic_impl.cu
-		cuda_resizer_bilinear_impl.h
-		cuda_resizer_bilinear_impl.cu
+		cuda_resizer_impl_bicubic.h
+		cuda_resizer_impl_bicubic.cu
+		cuda_resizer_impl_bilinear.h
+		cuda_resizer_impl_bilinear.cu
+		cuda_resizer_impl_lanczos.h
+		cuda_resizer_impl_lanczos.cu
 		cuda_resizer_impl.h
 		NVidiaMemoryBlock.h
 		NVidiaMemoryBlock.cpp

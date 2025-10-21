@@ -16,7 +16,7 @@ class ResizerCUDA final : public Resizer
 public:
     enum class Algo
     {
-        kBilinear, kBicubic
+        kBilinear, kBicubic, kLanczos
     };
 
     ResizerCUDA(int src_width, int src_height,

@@ -1,22 +1,10 @@
-#include "cuda_resizer_bicubic_impl.h"
-
+#include "cuda_resizer_impl_bilinear.h"
 #include "NVidiaMemoryPool.h"
 
 #include <cstdio>
 #include <cuda.h>
 
-__device__ float cubic_weight(float x)
-{
-    x = fabsf(x);
-    if (x <= 1.0f) {
-        return 1.5f * x * x * x - 2.5f * x * x + 1.0f;
-    } else if (x <= 2.0f) {
-        return -0.5f * x * x * x + 2.5f * x * x - 4.0f * x + 2.0f;
-    }
-    return 0.0f;
-}
-
-__global__ void resize_nv12_kernel_bicubic(
+__global__ void resize_nv12_kernel_bilinear(
     const uint8_t* src_buffer, uint8_t* dst_buffer,
     int src_width, int src_height,
     int dst_width, int dst_height,
@@ -39,32 +27,26 @@ __global__ void resize_nv12_kernel_bicubic(
         float src_x_f = dst_x_coord * scale_x;
         float src_y_f = dst_y_coord * scale_y;
 
-        // Bicubic interpolation for Y plane
-        int x_base = (int)floorf(src_x_f) - 1;
-        int y_base = (int)floorf(src_y_f) - 1;
+        // Bilinear interpolation for Y plane
+        int x0 = (int)src_x_f;
+        int y0 = (int)src_y_f;
+        int x1 = min(x0 + 1, src_width - 1);
+        int y1 = min(y0 + 1, src_height - 1);
 
-        float dx = src_x_f - floorf(src_x_f);
-        float dy = src_y_f - floorf(src_y_f);
+        float wx = src_x_f - x0;
+        float wy = src_y_f - y0;
 
-        float sum = 0.0f;
-        for (int j = 0; j < 4; j++) {
-            for (int i = 0; i < 4; i++) {
-                int x_pos = x_base + i;
-                int y_pos = y_base + j;
+        uint8_t p00 = src_y[y0 * src_width + x0];
+        uint8_t p01 = src_y[y0 * src_width + x1];
+        uint8_t p10 = src_y[y1 * src_width + x0];
+        uint8_t p11 = src_y[y1 * src_width + x1];
 
-                // Clamp coordinates to image bounds
-                x_pos = max(0, min(x_pos, src_width - 1));
-                y_pos = max(0, min(y_pos, src_height - 1));
+        float interpolated = p00 * (1 - wx) * (1 - wy) +
+                             p01 * wx * (1 - wy) +
+                             p10 * (1 - wx) * wy +
+                             p11 * wx * wy;
 
-                float weight_x = cubic_weight(dx - (i - 1));
-                float weight_y = cubic_weight(dy - (j - 1));
-
-                uint8_t pixel = src_y[y_pos * src_width + x_pos];
-                sum += pixel * weight_x * weight_y;
-            }
-        }
-
-        dst_y[dst_y_coord * dst_width + dst_x_coord] = (uint8_t)max(0, min((int)(sum + 0.5f), 255));
+        dst_y[dst_y_coord * dst_width + dst_x_coord] = (uint8_t)(interpolated + 0.5f);
     }
 
     // Process UV plane (quarter resolution, interleaved in NV12)
@@ -79,58 +61,44 @@ __global__ void resize_nv12_kernel_bicubic(
         float src_chroma_x = chroma_dst_x * scale_x;
         float src_chroma_y = chroma_dst_y * scale_y;
 
-        int x_base = (int)floorf(src_chroma_x) - 1;
-        int y_base = (int)floorf(src_chroma_y) - 1;
+        int x0 = (int)src_chroma_x;
+        int y0 = (int)src_chroma_y;
+        int x1 = min(x0 + 1, chroma_src_width - 1);
+        int y1 = min(y0 + 1, chroma_src_height - 1);
 
-        float dx = src_chroma_x - floorf(src_chroma_x);
-        float dy = src_chroma_y - floorf(src_chroma_y);
+        float wx = src_chroma_x - x0;
+        float wy = src_chroma_y - y0;
 
-        // U component bicubic interpolation (NV12: interleaved, U at even indices)
-        float u_sum = 0.0f;
-        for (int j = 0; j < 4; j++) {
-            for (int i = 0; i < 4; i++) {
-                int x_pos = x_base + i;
-                int y_pos = y_base + j;
+        // U component interpolation (NV12: interleaved, U at even indices)
+        uint8_t u00 = src_uv[y0 * src_width + x0 * 2];
+        uint8_t u01 = src_uv[y0 * src_width + x1 * 2];
+        uint8_t u10 = src_uv[y1 * src_width + x0 * 2];
+        uint8_t u11 = src_uv[y1 * src_width + x1 * 2];
 
-                x_pos = max(0, min(x_pos, chroma_src_width - 1));
-                y_pos = max(0, min(y_pos, chroma_src_height - 1));
+        float u_interpolated = u00 * (1 - wx) * (1 - wy) +
+                               u01 * wx * (1 - wy) +
+                               u10 * (1 - wx) * wy +
+                               u11 * wx * wy;
 
-                float weight_x = cubic_weight(dx - (i - 1));
-                float weight_y = cubic_weight(dy - (j - 1));
+        // V component interpolation (NV12: interleaved, V at odd indices)
+        uint8_t v00 = src_uv[y0 * src_width + x0 * 2 + 1];
+        uint8_t v01 = src_uv[y0 * src_width + x1 * 2 + 1];
+        uint8_t v10 = src_uv[y1 * src_width + x0 * 2 + 1];
+        uint8_t v11 = src_uv[y1 * src_width + x1 * 2 + 1];
 
-                uint8_t pixel = src_uv[y_pos * src_width + x_pos * 2];
-                u_sum += pixel * weight_x * weight_y;
-            }
-        }
-
-        // V component bicubic interpolation (NV12: interleaved, V at odd indices)
-        float v_sum = 0.0f;
-        for (int j = 0; j < 4; j++) {
-            for (int i = 0; i < 4; i++) {
-                int x_pos = x_base + i;
-                int y_pos = y_base + j;
-
-                x_pos = max(0, min(x_pos, chroma_src_width - 1));
-                y_pos = max(0, min(y_pos, chroma_src_height - 1));
-
-                float weight_x = cubic_weight(dx - (i - 1));
-                float weight_y = cubic_weight(dy - (j - 1));
-
-                uint8_t pixel = src_uv[y_pos * src_width + x_pos * 2 + 1];
-                v_sum += pixel * weight_x * weight_y;
-            }
-        }
+        float v_interpolated = v00 * (1 - wx) * (1 - wy) +
+                               v01 * wx * (1 - wy) +
+                               v10 * (1 - wx) * wy +
+                               v11 * wx * wy;
 
         // Write interleaved UV to destination
-        dst_uv[chroma_dst_y * dst_width + chroma_dst_x * 2] =
-            (uint8_t)max(0, min((int)(u_sum + 0.5f), 255));
-        dst_uv[chroma_dst_y * dst_width + chroma_dst_x * 2 + 1] =
-            (uint8_t)max(0, min((int)(v_sum + 0.5f), 255));
+        dst_uv[chroma_dst_y * dst_width + chroma_dst_x * 2] = (uint8_t)(u_interpolated + 0.5f);
+        dst_uv[chroma_dst_y * dst_width + chroma_dst_x * 2 + 1] = (uint8_t)(v_interpolated + 0.5f);
     }
 }
 
-CUDAImageResizerBicubic::CUDAImageResizerBicubic(const std::shared_ptr<nvidia::NVidiaMemoryPool>& pool,
-                                                 size_t max_src_buffer_size, size_t max_dst_buffer_size)
+CUDAImageResizerBilinear::CUDAImageResizerBilinear(const std::shared_ptr<nvidia::NVidiaMemoryPool>& pool,
+                                                   size_t max_src_buffer_size, size_t max_dst_buffer_size)
 {
     max_src_size = max_src_buffer_size;
     max_dst_size = max_dst_buffer_size;
@@ -145,13 +113,13 @@ CUDAImageResizerBicubic::CUDAImageResizerBicubic(const std::shared_ptr<nvidia::N
     }
 }
 
-CUDAImageResizerBicubic::~CUDAImageResizerBicubic()
+CUDAImageResizerBilinear::~CUDAImageResizerBilinear()
 {
 }
 
-bool CUDAImageResizerBicubic::resizeNV12(uint8_t* src_nv12_buffer, uint8_t* dst_nv12_buffer,
-                                         int src_width, int src_height,
-                                         int dst_width, int dst_height)
+bool CUDAImageResizerBilinear::resizeNV12(uint8_t* src_nv12_buffer, uint8_t* dst_nv12_buffer,
+                                          int src_width, int src_height,
+                                          int dst_width, int dst_height)
 {
 
     // Calculate buffer sizes
@@ -190,7 +158,7 @@ bool CUDAImageResizerBicubic::resizeNV12(uint8_t* src_nv12_buffer, uint8_t* dst_
                   (dst_height + blockSize.y - 1) / blockSize.y);
 
     // Launch resize kernel
-    resize_nv12_kernel_bicubic<<<gridSize, blockSize>>>(
+    resize_nv12_kernel_bilinear<<<gridSize, blockSize>>>(
         d_src_buffer.uint8_ptr(),
         d_dst_buffer.uint8_ptr(),
         src_width,

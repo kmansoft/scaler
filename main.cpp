@@ -107,6 +107,9 @@ int main(int argc, char* argv[])
     } else if (resizer_type == "cuda_bicubic") {
         std::printf("Using CUDA resizer with BICIBIC filtering\n");
         resizer = std::make_shared<ResizerCUDA>(width, height, 1280, 720, ResizerCUDA::Algo::kBicubic);
+    } else if (resizer_type == "cuda_lanczos") {
+        std::printf("Using CUDA resizer with LANCZOS filtering\n");
+        resizer = std::make_shared<ResizerCUDA>(width, height, 1280, 720, ResizerCUDA::Algo::kLanczos);
     } else {
         std::printf("Unknown resizer type: %s\n", resizer_type.c_str());
         return 1;

@@ -1,6 +1,5 @@
 #pragma once
 
-#include <cuda.h>
 #include <memory>
 
 #include "cuda_resizer_impl.h"
