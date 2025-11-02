@@ -1,6 +1,10 @@
 #pragma once
 
 #include "resizer.h"
+#include "NVidiaMemoryBlock.h"
+#include "cuda_resizer_impl.h"
+
+#include <cuda.h>
 
 class CUDAImageResizer;
 
@@ -27,10 +31,13 @@ public:
     std::shared_ptr<Image> resize_nv12(const std::shared_ptr<Image>& source) override;
 
 private:
-    int src_width_;
-    int src_height_;
-    int dst_width_;
-    int dst_height_;
+    const int src_width_;
+    const int src_height_;
+    const int dst_width_;
+    const int dst_height_;
+
+    nvidia::NVidiaMemoryBlock src_block_;
+    cudaStream_t stream_;
 
     std::shared_ptr<nvidia::NVidiaMemoryPool> pool_;
     std::shared_ptr<CUDAImageResizer> impl_;

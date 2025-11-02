@@ -146,7 +146,7 @@ NVidiaMemoryBlock NVidiaMemoryPool::allocateNV12(size_t width, size_t height)
     const size_t total_height = height + height / 2;
 
     // Allocate pitched memory: width in bytes, total_height in rows
-    if (cuMemAllocPitch(&ptr, &pitch, width, total_height, 1) != CUDA_SUCCESS || ptr == 0) {
+    if (cuMemAllocPitch(&ptr, &pitch, width, total_height, 16) != CUDA_SUCCESS || ptr == 0) {
         // ERROR
         return {};
     }

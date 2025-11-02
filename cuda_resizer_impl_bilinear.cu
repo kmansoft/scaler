@@ -10,6 +10,7 @@ __global__ void resize_nv12_kernel_bilinear(
     int src_width, int src_height,
     int dst_width, int dst_height,
     size_t dst_y_offset, size_t dst_uv_offset,
+    size_t dst_pitch,
     float crop_offset_x, float crop_offset_y, float inv_scale)
 {
     int dst_x_coord = blockIdx.x * blockDim.x + threadIdx.x;
@@ -39,22 +40,22 @@ __global__ void resize_nv12_kernel_bilinear(
         float y1_pos = y0_pos + 1.0f;
 
         // Convert to normalized texture coordinates [0, 1]
-        float tex_x0 = x0_pos / (float)src_width;
-        float tex_y0 = y0_pos / (float)src_height;
-        float tex_x1 = x1_pos / (float)src_width;
-        float tex_y1 = y1_pos / (float)src_height;
+        float tex_coord_x0 = x0_pos / (float)src_width;
+        float tex_coord_y0 = y0_pos / (float)src_height;
+        float tex_coord_x1 = x1_pos / (float)src_width;
+        float tex_coord_y1 = y1_pos / (float)src_height;
 
-        float p00 = tex2D<float>(tex_y, tex_x0, tex_y0) * 255.0f;
-        float p01 = tex2D<float>(tex_y, tex_x1, tex_y0) * 255.0f;
-        float p10 = tex2D<float>(tex_y, tex_x0, tex_y1) * 255.0f;
-        float p11 = tex2D<float>(tex_y, tex_x1, tex_y1) * 255.0f;
+        float p00 = tex2D<float>(tex_y, tex_coord_x0, tex_coord_y0) * 255.0f;
+        float p01 = tex2D<float>(tex_y, tex_coord_x1, tex_coord_y0) * 255.0f;
+        float p10 = tex2D<float>(tex_y, tex_coord_x0, tex_coord_y1) * 255.0f;
+        float p11 = tex2D<float>(tex_y, tex_coord_x1, tex_coord_y1) * 255.0f;
 
         float interpolated = p00 * (1 - wx) * (1 - wy) +
                              p01 * wx * (1 - wy) +
                              p10 * (1 - wx) * wy +
                              p11 * wx * wy;
 
-        dst_y[dst_y_coord * dst_width + dst_x_coord] = (uint8_t)(interpolated + 0.5f);
+        dst_y[dst_y_coord * dst_pitch + dst_x_coord] = (uint8_t)(interpolated + 0.5f);
     }
 
     // Process UV plane (quarter resolution, interleaved in NV12)
@@ -83,15 +84,15 @@ __global__ void resize_nv12_kernel_bilinear(
         float y1_pos = y0_pos + 1.0f;
 
         // Convert to normalized texture coordinates [0, 1]
-        float tex_x0 = x0_pos / (float)chroma_src_width;
-        float tex_y0 = y0_pos / (float)chroma_src_height;
-        float tex_x1 = x1_pos / (float)chroma_src_width;
-        float tex_y1 = y1_pos / (float)chroma_src_height;
+        float tex_coord_x0 = x0_pos / (float)chroma_src_width;
+        float tex_coord_y0 = y0_pos / (float)chroma_src_height;
+        float tex_coord_x1 = x1_pos / (float)chroma_src_width;
+        float tex_coord_y1 = y1_pos / (float)chroma_src_height;
 
-        float2 uv00 = tex2D<float2>(tex_uv, tex_x0, tex_y0);
-        float2 uv01 = tex2D<float2>(tex_uv, tex_x1, tex_y0);
-        float2 uv10 = tex2D<float2>(tex_uv, tex_x0, tex_y1);
-        float2 uv11 = tex2D<float2>(tex_uv, tex_x1, tex_y1);
+        float2 uv00 = tex2D<float2>(tex_uv, tex_coord_x0, tex_coord_y0);
+        float2 uv01 = tex2D<float2>(tex_uv, tex_coord_x1, tex_coord_y0);
+        float2 uv10 = tex2D<float2>(tex_uv, tex_coord_x0, tex_coord_y1);
+        float2 uv11 = tex2D<float2>(tex_uv, tex_coord_x1, tex_coord_y1);
 
         float u_interpolated = (uv00.x * (1 - wx) * (1 - wy) +
                                 uv01.x * wx * (1 - wy) +
@@ -103,9 +104,9 @@ __global__ void resize_nv12_kernel_bilinear(
                                 uv10.y * (1 - wx) * wy +
                                 uv11.y * wx * wy) * 255.0f;
 
-        // Write interleaved UV to destination
-        dst_uv[chroma_dst_y * dst_width + chroma_dst_x * 2] = (uint8_t)(u_interpolated + 0.5f);
-        dst_uv[chroma_dst_y * dst_width + chroma_dst_x * 2 + 1] = (uint8_t)(v_interpolated + 0.5f);
+        // Write interleaved UV to destination (using pitch)
+        dst_uv[chroma_dst_y * dst_pitch + chroma_dst_x * 2] = (uint8_t)(u_interpolated + 0.5f);
+        dst_uv[chroma_dst_y * dst_pitch + chroma_dst_x * 2 + 1] = (uint8_t)(v_interpolated + 0.5f);
     }
 }
 
@@ -128,19 +129,20 @@ CUDAImageResizerBilinear::~CUDAImageResizerBilinear()
 bool CUDAImageResizerBilinear::resizeNV12(cudaTextureObject_t tex_y, cudaTextureObject_t tex_uv,
                                           uint8_t* dst_nv12_buffer,
                                           int src_width, int src_height,
-                                          int dst_width, int dst_height)
+                                          int dst_width, int dst_height,
+                                          cudaStream_t stream)
 {
-    // Calculate buffer sizes
-    size_t dst_total_size = dst_width * dst_height * 3 / 2;
-
     if (dst_width > max_dst_width || dst_height > max_dst_height) {
         fprintf(stderr, "Buffer size exceeds allocated GPU memory\n");
         return false;
     }
 
+    // Get pitch from the allocated buffer
+    size_t dst_pitch = d_dst_buffer.pitch();
+
     // Calculate plane offsets
     size_t dst_y_offset = 0;
-    size_t dst_uv_offset = dst_width * dst_height;
+    size_t dst_uv_offset = dst_pitch * dst_height;
 
     // Calculate aspect-ratio-preserving scale and crop offsets
     float scale_x_factor = (float)dst_width / (float)src_width;
@@ -158,8 +160,8 @@ bool CUDAImageResizerBilinear::resizeNV12(cudaTextureObject_t tex_y, cudaTexture
     dim3 gridSize((dst_width + blockSize.x - 1) / blockSize.x,
                   (dst_height + blockSize.y - 1) / blockSize.y);
 
-    // Launch resize kernel
-    resize_nv12_kernel_bilinear<<<gridSize, blockSize>>>(
+    // Launch resize kernel on the provided stream
+    resize_nv12_kernel_bilinear<<<gridSize, blockSize, 0, stream>>>(
         tex_y,
         tex_uv,
         d_dst_buffer.uint8_ptr(),
@@ -169,6 +171,7 @@ bool CUDAImageResizerBilinear::resizeNV12(cudaTextureObject_t tex_y, cudaTexture
         dst_height,
         dst_y_offset,
         dst_uv_offset,
+        dst_pitch,
         crop_offset_x,
         crop_offset_y,
         inv_scale
@@ -181,20 +184,28 @@ bool CUDAImageResizerBilinear::resizeNV12(cudaTextureObject_t tex_y, cudaTexture
         return false;
     }
 
-    // Wait for kernel to complete
-    cuda_result = cudaDeviceSynchronize();
+    // Copy entire NV12 buffer (Y + UV) back to host with a single 2D copy
+    // Total height = dst_height (Y plane) + dst_height/2 (UV plane)
+    size_t total_height = dst_height + dst_height / 2;
+    cuda_result = cudaMemcpy2DAsync(
+        dst_nv12_buffer,
+        dst_width,
+        d_dst_buffer.void_ptr(),
+        dst_pitch,
+        dst_width,
+        total_height,
+        cudaMemcpyDeviceToHost,
+        stream
+        );
     if (cuda_result != cudaSuccess) {
-        fprintf(stderr, "CUDA kernel execution failed: %d\n", cuda_result);
+        fprintf(stderr, "CUDA memcpy to host failed: %s\n", cudaGetErrorString(cuda_result));
         return false;
     }
 
-    // Copy result back to host
-    cuda_result = cudaMemcpy(dst_nv12_buffer,
-                             d_dst_buffer.void_ptr(),
-                             dst_total_size,
-                             cudaMemcpyDeviceToHost);
+    // Wait for stream to complete
+    cuda_result = cudaStreamSynchronize(stream);
     if (cuda_result != cudaSuccess) {
-        fprintf(stderr, "CUDA memcpy to host failed: %d\n", cuda_result);
+        fprintf(stderr, "CUDA stream synchronization failed: %s\n", cudaGetErrorString(cuda_result));
         return false;
     }
 

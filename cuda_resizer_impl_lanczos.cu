@@ -32,6 +32,7 @@ __global__ void resize_nv12_kernel_lanczos(
     int src_width, int src_height,
     int dst_width, int dst_height,
     size_t dst_y_offset, size_t dst_uv_offset,
+    size_t dst_pitch,
     float crop_offset_x, float crop_offset_y, float inv_scale)
 {
     int dst_x_coord = blockIdx.x * blockDim.x + threadIdx.x;
@@ -63,19 +64,19 @@ __global__ void resize_nv12_kernel_lanczos(
                 float y_pos = y_base + j + 0.5f;
 
                 // Convert to normalized texture coordinates [0, 1]
-                float tex_x = x_pos / (float)src_width;
-                float tex_y = y_pos / (float)src_height;
+                float tex_coord_x = x_pos / (float)src_width;
+                float tex_coord_y = y_pos / (float)src_height;
 
                 float weight_x = lanczos_weight(dx - (i - (a - 1)), a);
                 float weight_y = lanczos_weight(dy - (j - (a - 1)), a);
 
                 // Sample texture (returns normalized float in [0, 1])
-                float pixel = tex2D<float>(tex_y, tex_x, tex_y);
+                float pixel = tex2D<float>(tex_y, tex_coord_x, tex_coord_y);
                 sum += pixel * 255.0f * weight_x * weight_y;
             }
         }
 
-        dst_y[dst_y_coord * dst_width + dst_x_coord] = (uint8_t)max(0, min((int)(sum + 0.5f), 255));
+        dst_y[dst_y_coord * dst_pitch + dst_x_coord] = (uint8_t)max(0, min((int)(sum + 0.5f), 255));
     }
 
     // Process UV plane (quarter resolution, interleaved in NV12)
@@ -107,24 +108,24 @@ __global__ void resize_nv12_kernel_lanczos(
                 float y_pos = y_base + j + 0.5f;
 
                 // Convert to normalized texture coordinates [0, 1]
-                float tex_x = x_pos / (float)chroma_src_width;
-                float tex_y = y_pos / (float)chroma_src_height;
+                float tex_coord_x = x_pos / (float)chroma_src_width;
+                float tex_coord_y = y_pos / (float)chroma_src_height;
 
                 float weight_x = lanczos_weight(dx - (i - (a - 1)), a);
                 float weight_y = lanczos_weight(dy - (j - (a - 1)), a);
 
                 // Sample texture (returns float2 with U and V in [0, 1])
-                float2 uv_pixel = tex2D<float2>(tex_uv, tex_x, tex_y);
+                float2 uv_pixel = tex2D<float2>(tex_uv, tex_coord_x, tex_coord_y);
 
                 u_sum += uv_pixel.x * 255.0f * weight_x * weight_y;
                 v_sum += uv_pixel.y * 255.0f * weight_x * weight_y;
             }
         }
 
-        // Write interleaved UV to destination
-        dst_uv[chroma_dst_y * dst_width + chroma_dst_x * 2] =
+        // Write interleaved UV to destination (using pitch)
+        dst_uv[chroma_dst_y * dst_pitch + chroma_dst_x * 2] =
             (uint8_t)max(0, min((int)(u_sum + 0.5f), 255));
-        dst_uv[chroma_dst_y * dst_width + chroma_dst_x * 2 + 1] =
+        dst_uv[chroma_dst_y * dst_pitch + chroma_dst_x * 2 + 1] =
             (uint8_t)max(0, min((int)(v_sum + 0.5f), 255));
     }
 }
@@ -148,19 +149,20 @@ CUDAImageResizerLanczos::~CUDAImageResizerLanczos()
 bool CUDAImageResizerLanczos::resizeNV12(cudaTextureObject_t tex_y, cudaTextureObject_t tex_uv,
                                          uint8_t* dst_nv12_buffer,
                                          int src_width, int src_height,
-                                         int dst_width, int dst_height)
+                                         int dst_width, int dst_height,
+                                         cudaStream_t stream)
 {
-    // Calculate buffer sizes
-    size_t dst_total_size = dst_width * dst_height * 3 / 2;
-
     if (dst_width > max_dst_width || dst_height > max_dst_height) {
         fprintf(stderr, "Buffer size exceeds allocated GPU memory\n");
         return false;
     }
 
+    // Get pitch from the allocated buffer
+    size_t dst_pitch = d_dst_buffer.pitch();
+
     // Calculate plane offsets
     size_t dst_y_offset = 0;
-    size_t dst_uv_offset = dst_width * dst_height;
+    size_t dst_uv_offset = dst_pitch * dst_height;
 
     // Calculate aspect-ratio-preserving scale and crop offsets
     float scale_x_factor = (float)dst_width / (float)src_width;
@@ -178,8 +180,8 @@ bool CUDAImageResizerLanczos::resizeNV12(cudaTextureObject_t tex_y, cudaTextureO
     dim3 gridSize((dst_width + blockSize.x - 1) / blockSize.x,
                   (dst_height + blockSize.y - 1) / blockSize.y);
 
-    // Launch resize kernel
-    resize_nv12_kernel_lanczos<<<gridSize, blockSize>>>(
+    // Launch resize kernel on the provided stream
+    resize_nv12_kernel_lanczos<<<gridSize, blockSize, 0, stream>>>(
         tex_y,
         tex_uv,
         d_dst_buffer.uint8_ptr(),
@@ -189,6 +191,7 @@ bool CUDAImageResizerLanczos::resizeNV12(cudaTextureObject_t tex_y, cudaTextureO
         dst_height,
         dst_y_offset,
         dst_uv_offset,
+        dst_pitch,
         crop_offset_x,
         crop_offset_y,
         inv_scale
@@ -201,20 +204,28 @@ bool CUDAImageResizerLanczos::resizeNV12(cudaTextureObject_t tex_y, cudaTextureO
         return false;
     }
 
-    // Wait for kernel to complete
-    cuda_result = cudaDeviceSynchronize();
+    // Copy entire NV12 buffer (Y + UV) back to host with a single 2D copy
+    // Total height = dst_height (Y plane) + dst_height/2 (UV plane)
+    size_t total_height = dst_height + dst_height / 2;
+    cuda_result = cudaMemcpy2DAsync(
+        dst_nv12_buffer,
+        dst_width,  // Host pitch (tightly packed)
+        d_dst_buffer.void_ptr(),
+        dst_pitch,  // Device pitch
+        dst_width,  // Width in bytes
+        total_height,  // Total height (Y + UV planes)
+        cudaMemcpyDeviceToHost,
+        stream
+    );
     if (cuda_result != cudaSuccess) {
-        fprintf(stderr, "CUDA kernel execution failed: %d\n", cuda_result);
+        fprintf(stderr, "CUDA memcpy to host failed: %s\n", cudaGetErrorString(cuda_result));
         return false;
     }
 
-    // Copy result back to host
-    cuda_result = cudaMemcpy(dst_nv12_buffer,
-                             d_dst_buffer.void_ptr(),
-                             dst_total_size,
-                             cudaMemcpyDeviceToHost);
+    // Wait for stream to complete
+    cuda_result = cudaStreamSynchronize(stream);
     if (cuda_result != cudaSuccess) {
-        fprintf(stderr, "CUDA memcpy to host failed: %d\n", cuda_result);
+        fprintf(stderr, "CUDA stream synchronization failed: %s\n", cudaGetErrorString(cuda_result));
         return false;
     }
 

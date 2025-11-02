@@ -90,6 +90,32 @@ void free_output_image(uint8_t* ptr)
     free(ptr);
 }
 
+class TempTexture
+{
+public:
+    TempTexture(const cudaResourceDesc* pResourceDesc, const cudaTextureDesc* pTextureDesc);
+    ~TempTexture();
+
+    cudaTextureObject_t texture;
+};
+
+TempTexture::TempTexture(const cudaResourceDesc* pResourceDesc, const cudaTextureDesc* pTextureDesc) : texture(0)
+{
+    const auto cuda_result = cudaCreateTextureObject(&texture, pResourceDesc, pTextureDesc, nullptr);
+    if (cuda_result != cudaSuccess) {
+        fprintf(stderr, "Failed to create Y texture object: %s\n", cudaGetErrorString(cuda_result));
+        exit(1);
+    }
+}
+
+TempTexture::~TempTexture()
+{
+    if (texture != 0) {
+        cudaDestroyTextureObject(texture);
+        texture = 0;
+    }
+}
+
 }
 
 ResizerCUDA::ResizerCUDA(int src_width, int src_height,
@@ -97,11 +123,20 @@ ResizerCUDA::ResizerCUDA(int src_width, int src_height,
                          Algo algo)
     : Resizer(src_width, src_height, dst_width, dst_height),
       src_width_(src_width), src_height_(src_height),
-      dst_width_(dst_width), dst_height_(dst_height)
+      dst_width_(dst_width), dst_height_(dst_height),
+      stream_(nullptr)
 {
     cuda_init_once();
 
+    // Create a stream
+    cudaStreamCreate(&stream_);
+
     pool_ = std::make_shared<nvidia::NVidiaMemoryPool>();
+    src_block_ = pool_->allocateNV12(src_width_, src_height_);
+    if (!src_block_) {
+        printf("CUDA memory allocation failed\n");
+        exit(1);
+    }
 
     if (algo == Algo::kBilinear) {
         impl_ = std::make_shared<CUDAImageResizerBilinear>(pool_, dst_width, dst_height);
@@ -114,18 +149,99 @@ ResizerCUDA::ResizerCUDA(int src_width, int src_height,
 
 ResizerCUDA::~ResizerCUDA()
 {
+    if (stream_) {
+        cudaStreamDestroy(stream_);
+        stream_ = nullptr;
+    }
 }
 
 std::shared_ptr<Image> ResizerCUDA::resize_nv12(const std::shared_ptr<Image>& source)
 {
+    // Ensure we're using the global context for all CUDA operations
+    if (cuCtxSetCurrent(g_cuda_context) != CUDA_SUCCESS) {
+        printf("Error setting CUDA context\n");
+        return {};
+    }
+
     uint8_t* src_plane[4] = {};
     int src_offset[4] = {};
     source->get_planes(src_plane, src_offset);
 
+    // Copy source into an NV12 buffer
+    size_t src_total_height = src_height_ + src_height_ / 2;
+    auto cuda_result = cudaMemcpy2DAsync(
+        src_block_.uint8_ptr(),
+        src_block_.pitch(),
+        src_plane[0],
+        src_width_,
+        src_width_,
+        src_total_height,
+        cudaMemcpyHostToDevice,
+        stream_
+        );
+    if (cuda_result != cudaSuccess) {
+        printf("Error copying source image to NV memory\n");
+        exit(1);
+    }
+
+    cuda_result = cudaStreamSynchronize(stream_);
+    if (cuda_result != cudaSuccess) {
+        printf("Error synchronizing the source stream\n");
+        exit(1);
+    }
+
+    // Create a temporary texture for the Y plane
+    cudaResourceDesc res_desc_y = {};
+    res_desc_y.resType = cudaResourceTypePitch2D;
+    res_desc_y.res.pitch2D.devPtr = src_block_.uint8_ptr() + 0;
+    res_desc_y.res.pitch2D.desc = cudaCreateChannelDesc<uint8_t>();
+    res_desc_y.res.pitch2D.width = src_width_;
+    res_desc_y.res.pitch2D.height = src_height_;
+    res_desc_y.res.pitch2D.pitchInBytes = src_block_.pitch();
+
+    cudaTextureDesc tex_desc_y = {};
+    tex_desc_y.addressMode[0] = cudaAddressModeClamp;
+    tex_desc_y.addressMode[1] = cudaAddressModeClamp;
+    tex_desc_y.filterMode = cudaFilterModePoint;
+    tex_desc_y.readMode = cudaReadModeNormalizedFloat;
+    tex_desc_y.normalizedCoords = 1;
+
+    TempTexture texture_y(&res_desc_y, &tex_desc_y);
+
+    // Create a temporary texture for the UV plane (2 channels)
+    int chroma_offset = src_block_.pitch() * src_height_;
+    int chroma_src_width = src_width_ / 2;
+    int chroma_src_height = src_height_ / 2;
+
+    cudaResourceDesc res_desc_uv = {};
+    res_desc_uv.resType = cudaResourceTypePitch2D;
+    res_desc_uv.res.pitch2D.devPtr = src_block_.uint8_ptr() + chroma_offset;
+    res_desc_uv.res.pitch2D.desc = cudaCreateChannelDesc<uchar2>();
+    res_desc_uv.res.pitch2D.width = chroma_src_width;
+    res_desc_uv.res.pitch2D.height = chroma_src_height;
+    res_desc_uv.res.pitch2D.pitchInBytes = src_block_.pitch();
+
+    cudaTextureDesc tex_desc_uv = {};
+    tex_desc_uv.addressMode[0] = cudaAddressModeClamp;
+    tex_desc_uv.addressMode[1] = cudaAddressModeClamp;
+    tex_desc_uv.filterMode = cudaFilterModePoint;
+    tex_desc_uv.readMode = cudaReadModeNormalizedFloat;
+    tex_desc_uv.normalizedCoords = 1;
+
+    TempTexture texture_uv(&res_desc_uv, &tex_desc_uv);
+
+    // Call the resize kernel
     const auto dst_size = dst_width_ * dst_height_ * 3 / 2;
     const auto dst_ptr = static_cast<uint8_t*>(malloc(dst_size));
 
-    if (!impl_->resizeNV12(src_plane[0], dst_ptr, src_width_, src_height_, dst_width_, dst_height_)) {
+    if (!impl_->resizeNV12(texture_y.texture,
+                           texture_uv.texture,
+                           dst_ptr,
+                           src_width_,
+                           src_height_,
+                           dst_width_,
+                           dst_height_,
+                           stream_)) {
         printf("CUDA resizer failed\n");
         return {};
     }
