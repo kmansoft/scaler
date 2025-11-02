@@ -110,14 +110,12 @@ __global__ void resize_nv12_kernel_bilinear(
 }
 
 CUDAImageResizerBilinear::CUDAImageResizerBilinear(const std::shared_ptr<nvidia::NVidiaMemoryPool>& pool,
-                                                   size_t max_dst_buffer_size)
+                                                   size_t max_dst_width, size_t max_dst_height)
+    : max_dst_width(max_dst_width), max_dst_height(max_dst_height)
 {
-    max_dst_size = max_dst_buffer_size;
-
     // Allocate GPU buffer
-    d_dst_buffer = pool->allocate(max_dst_size);
-
-    if (!!d_dst_buffer) {
+    d_dst_buffer = pool->allocateNV12(max_dst_width, max_dst_height);
+    if (!d_dst_buffer) {
         printf("CUDA memory allocation failed\n");
         exit(1);
     }
@@ -135,7 +133,7 @@ bool CUDAImageResizerBilinear::resizeNV12(cudaTextureObject_t tex_y, cudaTexture
     // Calculate buffer sizes
     size_t dst_total_size = dst_width * dst_height * 3 / 2;
 
-    if (dst_total_size > max_dst_size) {
+    if (dst_width > max_dst_width || dst_height > max_dst_height) {
         fprintf(stderr, "Buffer size exceeds allocated GPU memory\n");
         return false;
     }

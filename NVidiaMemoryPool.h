@@ -19,8 +19,9 @@ public:
     NVidiaMemoryPool();
     ~NVidiaMemoryPool();
 
-    NVidiaMemoryBlock allocate(size_t size);
-    void free(CUdeviceptr ptr, size_t size);
+    // Allocate pitched memory for NV12 format (width x height Y plane + width x height/2 UV plane)
+    NVidiaMemoryBlock allocateNV12(size_t width, size_t height);
+    void freeNV12(CUdeviceptr ptr, size_t size, size_t pitch, size_t width, size_t height);
 
 private:
     void init();
@@ -32,8 +33,12 @@ private:
     {
         CUdeviceptr ptr;
         size_t size;
+        size_t pitch;
+        size_t width;
+        size_t height;
 
-        CacheItem(CUdeviceptr ptr, size_t size) : ptr(ptr), size(size)
+        CacheItem(CUdeviceptr ptr, size_t size, size_t pitch, size_t width, size_t height)
+            : ptr(ptr), size(size), pitch(pitch), width(width), height(height)
         {
         }
     };

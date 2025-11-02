@@ -88,11 +88,11 @@ NVidiaMemoryPool::~NVidiaMemoryPool()
     }
 }
 
-NVidiaMemoryBlock NVidiaMemoryPool::allocate(size_t size)
+NVidiaMemoryBlock NVidiaMemoryPool::allocateNV12(size_t width, size_t height)
 {
     std::lock_guard lock(mutex_);
 
-    if (context_ == nullptr || size == 0) {
+    if (context_ == nullptr || width == 0 || height == 0) {
         return {};
     }
 
@@ -101,22 +101,22 @@ NVidiaMemoryBlock NVidiaMemoryPool::allocate(size_t size)
     const auto self = shared_from_this();
 
     if (!cache_.empty()) {
-        // See if we can find an existing block in the cache
+        // Look for cached block with sufficient dimensions
         const auto end = cache_.end();
         auto best = end;
 
         for (auto iter = cache_.begin(); iter != end; ++iter) {
-            if (iter->size == size) {
-                // Exact size match
-                NVidiaMemoryBlock block{ self, iter->ptr, iter->size };
+            if (iter->width == width && iter->height == height) {
+                // Exact match - return immediately
+                NVidiaMemoryBlock block{ self, iter->ptr, iter->size, iter->pitch, iter->width, iter->height };
                 cache_.erase(iter);
                 metrics_alloc_hit_ += 1;
                 return std::move(block);
             }
-            if (iter->size > size) {
+            if (iter->width >= width && iter->height >= height) {
                 // Sufficiently large
                 if (best == end || iter->size < best->size) {
-                    // Use the smallest of all those
+                    // Use the smallest of all those that fit
                     best = iter;
                 }
             }
@@ -124,14 +124,14 @@ NVidiaMemoryBlock NVidiaMemoryPool::allocate(size_t size)
 
         if (best != end) {
             // Found a block we can use
-            NVidiaMemoryBlock block{ self, best->ptr, best->size };
+            NVidiaMemoryBlock block{ self, best->ptr, best->size, best->pitch, best->width, best->height };
             cache_.erase(best);
             metrics_alloc_hit_ += 1;
             return std::move(block);
         }
     }
 
-    // Couldn't find a usable memory block in the cache, have to allocate a new one
+    // Couldn't find a usable memory block in the cache, allocate a new one with pitch
     TempContext temp(context_);
     if (!temp) {
         // ERROR
@@ -139,15 +139,25 @@ NVidiaMemoryBlock NVidiaMemoryPool::allocate(size_t size)
     }
 
     CUdeviceptr ptr = 0;
-    if (cuMemAlloc(&ptr, size) != CUDA_SUCCESS || ptr == 0) {
+    size_t pitch = 0;
+
+    // For NV12: Y plane (height rows) + UV plane (height/2 rows)
+    // Total height = height + height/2 = height * 3/2
+    const size_t total_height = height + height / 2;
+
+    // Allocate pitched memory: width in bytes, total_height in rows
+    if (cuMemAllocPitch(&ptr, &pitch, width, total_height, 1) != CUDA_SUCCESS || ptr == 0) {
         // ERROR
         return {};
     }
 
-    return { self, ptr, size };
+    // Calculate actual allocated size
+    const size_t actual_size = pitch * total_height;
+
+    return { self, ptr, actual_size, pitch, width, height };
 }
 
-void NVidiaMemoryPool::free(CUdeviceptr ptr, size_t size)
+void NVidiaMemoryPool::freeNV12(CUdeviceptr ptr, size_t size, size_t pitch, size_t width, size_t height)
 {
     if (ptr == 0) {
         return;
@@ -174,7 +184,7 @@ void NVidiaMemoryPool::free(CUdeviceptr ptr, size_t size)
     }
 
     // Push the new entry at the front
-    cache_.emplace_front(ptr, size);
+    cache_.emplace_front(ptr, size, pitch, width, height);
 }
 
 void NVidiaMemoryPool::init()

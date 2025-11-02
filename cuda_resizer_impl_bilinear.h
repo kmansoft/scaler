@@ -12,7 +12,7 @@ class CUDAImageResizerBilinear : public CUDAImageResizer
 public:
     CUDAImageResizerBilinear(
         const std::shared_ptr<nvidia::NVidiaMemoryPool>& pool,
-        size_t max_dst_buffer_size);
+        size_t max_dst_width, size_t max_dst_height);
 
     ~CUDAImageResizerBilinear() override;
 
@@ -23,6 +23,6 @@ public:
 
 private:
     nvidia::NVidiaMemoryBlock d_dst_buffer;
-    size_t max_src_size;
-    size_t max_dst_size;
+    size_t max_dst_width;
+    size_t max_dst_height;
 };

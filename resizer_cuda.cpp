@@ -103,15 +103,12 @@ ResizerCUDA::ResizerCUDA(int src_width, int src_height,
 
     pool_ = std::make_shared<nvidia::NVidiaMemoryPool>();
 
-    const auto src_size = src_width * src_height * 3 / 2;
-    const auto dst_size = dst_width * dst_height * 3 / 2;
-
     if (algo == Algo::kBilinear) {
-        impl_ = std::make_shared<CUDAImageResizerBilinear>(pool_, src_size, dst_size);
+        impl_ = std::make_shared<CUDAImageResizerBilinear>(pool_, dst_width, dst_height);
     } else if (algo == Algo::kBicubic) {
-        impl_ = std::make_shared<CUDAImageResizerBicubic>(pool_, src_size, dst_size);
+        impl_ = std::make_shared<CUDAImageResizerBicubic>(pool_, dst_width, dst_height);
     } else if (algo == Algo::kLanczos) {
-        impl_ = std::make_shared<CUDAImageResizerLanczos>(pool_, src_size, dst_size);
+        impl_ = std::make_shared<CUDAImageResizerLanczos>(pool_, dst_width, dst_height);
     }
 }
 
