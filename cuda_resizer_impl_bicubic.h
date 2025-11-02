@@ -1,6 +1,7 @@
 #pragma once
 
 #include <memory>
+#include <cuda_runtime.h>
 
 #include "cuda_resizer_impl.h"
 
@@ -12,18 +13,16 @@ class CUDAImageResizerBicubic : public CUDAImageResizer
 public:
     CUDAImageResizerBicubic(
         const std::shared_ptr<nvidia::NVidiaMemoryPool>& pool,
-        size_t max_src_buffer_size,
         size_t max_dst_buffer_size);
 
     ~CUDAImageResizerBicubic() override;
 
-    bool resizeNV12(uint8_t* src_nv12_buffer, uint8_t* dst_nv12_buffer,
+    bool resizeNV12(cudaTextureObject_t tex_y, cudaTextureObject_t tex_uv,
+                    uint8_t* dst_nv12_buffer,
                     int src_width, int src_height,
                     int dst_width, int dst_height) override;
 
 private:
-    nvidia::NVidiaMemoryBlock d_src_buffer;
     nvidia::NVidiaMemoryBlock d_dst_buffer;
-    size_t max_src_size;
     size_t max_dst_size;
 };

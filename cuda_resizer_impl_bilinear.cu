@@ -5,20 +5,17 @@
 #include <cuda.h>
 
 __global__ void resize_nv12_kernel_bilinear(
-    const uint8_t* src_buffer, uint8_t* dst_buffer,
+    cudaTextureObject_t tex_y, cudaTextureObject_t tex_uv,
+    uint8_t* dst_buffer,
     int src_width, int src_height,
     int dst_width, int dst_height,
-    size_t src_y_offset, size_t src_uv_offset,
     size_t dst_y_offset, size_t dst_uv_offset,
     float crop_offset_x, float crop_offset_y, float inv_scale)
 {
     int dst_x_coord = blockIdx.x * blockDim.x + threadIdx.x;
     int dst_y_coord = blockIdx.y * blockDim.y + threadIdx.y;
 
-    // Get plane pointers
-    auto src_y = src_buffer + src_y_offset;
-    auto src_uv = src_buffer + src_uv_offset;
-
+    // Get destination plane pointers
     auto dst_y = dst_buffer + dst_y_offset;
     auto dst_uv = dst_buffer + dst_uv_offset;
 
@@ -32,20 +29,25 @@ __global__ void resize_nv12_kernel_bilinear(
         int x0 = (int)src_x_f;
         int y0 = (int)src_y_f;
 
-        // Clamp to valid source bounds
-        x0 = max(0, min(x0, src_width - 1));
-        y0 = max(0, min(y0, src_height - 1));
-
-        int x1 = min(x0 + 1, src_width - 1);
-        int y1 = min(y0 + 1, src_height - 1);
-
         float wx = src_x_f - x0;
         float wy = src_y_f - y0;
 
-        uint8_t p00 = src_y[y0 * src_width + x0];
-        uint8_t p01 = src_y[y0 * src_width + x1];
-        uint8_t p10 = src_y[y1 * src_width + x0];
-        uint8_t p11 = src_y[y1 * src_width + x1];
+        // Sample from texture (returns normalized float in [0, 1])
+        float x0_pos = x0 + 0.5f;
+        float y0_pos = y0 + 0.5f;
+        float x1_pos = x0_pos + 1.0f;
+        float y1_pos = y0_pos + 1.0f;
+
+        // Convert to normalized texture coordinates [0, 1]
+        float tex_x0 = x0_pos / (float)src_width;
+        float tex_y0 = y0_pos / (float)src_height;
+        float tex_x1 = x1_pos / (float)src_width;
+        float tex_y1 = y1_pos / (float)src_height;
+
+        float p00 = tex2D<float>(tex_y, tex_x0, tex_y0) * 255.0f;
+        float p01 = tex2D<float>(tex_y, tex_x1, tex_y0) * 255.0f;
+        float p10 = tex2D<float>(tex_y, tex_x0, tex_y1) * 255.0f;
+        float p11 = tex2D<float>(tex_y, tex_x1, tex_y1) * 255.0f;
 
         float interpolated = p00 * (1 - wx) * (1 - wy) +
                              p01 * wx * (1 - wy) +
@@ -71,37 +73,35 @@ __global__ void resize_nv12_kernel_bilinear(
         int x0 = (int)src_chroma_x;
         int y0 = (int)src_chroma_y;
 
-        // Clamp to valid source bounds
-        x0 = max(0, min(x0, chroma_src_width - 1));
-        y0 = max(0, min(y0, chroma_src_height - 1));
-
-        int x1 = min(x0 + 1, chroma_src_width - 1);
-        int y1 = min(y0 + 1, chroma_src_height - 1);
-
         float wx = src_chroma_x - x0;
         float wy = src_chroma_y - y0;
 
-        // U component interpolation (NV12: interleaved, U at even indices)
-        uint8_t u00 = src_uv[y0 * src_width + x0 * 2];
-        uint8_t u01 = src_uv[y0 * src_width + x1 * 2];
-        uint8_t u10 = src_uv[y1 * src_width + x0 * 2];
-        uint8_t u11 = src_uv[y1 * src_width + x1 * 2];
+        // Sample from texture (returns float2 with U and V in [0, 1])
+        float x0_pos = x0 + 0.5f;
+        float y0_pos = y0 + 0.5f;
+        float x1_pos = x0_pos + 1.0f;
+        float y1_pos = y0_pos + 1.0f;
 
-        float u_interpolated = u00 * (1 - wx) * (1 - wy) +
-                               u01 * wx * (1 - wy) +
-                               u10 * (1 - wx) * wy +
-                               u11 * wx * wy;
+        // Convert to normalized texture coordinates [0, 1]
+        float tex_x0 = x0_pos / (float)chroma_src_width;
+        float tex_y0 = y0_pos / (float)chroma_src_height;
+        float tex_x1 = x1_pos / (float)chroma_src_width;
+        float tex_y1 = y1_pos / (float)chroma_src_height;
 
-        // V component interpolation (NV12: interleaved, V at odd indices)
-        uint8_t v00 = src_uv[y0 * src_width + x0 * 2 + 1];
-        uint8_t v01 = src_uv[y0 * src_width + x1 * 2 + 1];
-        uint8_t v10 = src_uv[y1 * src_width + x0 * 2 + 1];
-        uint8_t v11 = src_uv[y1 * src_width + x1 * 2 + 1];
+        float2 uv00 = tex2D<float2>(tex_uv, tex_x0, tex_y0);
+        float2 uv01 = tex2D<float2>(tex_uv, tex_x1, tex_y0);
+        float2 uv10 = tex2D<float2>(tex_uv, tex_x0, tex_y1);
+        float2 uv11 = tex2D<float2>(tex_uv, tex_x1, tex_y1);
 
-        float v_interpolated = v00 * (1 - wx) * (1 - wy) +
-                               v01 * wx * (1 - wy) +
-                               v10 * (1 - wx) * wy +
-                               v11 * wx * wy;
+        float u_interpolated = (uv00.x * (1 - wx) * (1 - wy) +
+                                uv01.x * wx * (1 - wy) +
+                                uv10.x * (1 - wx) * wy +
+                                uv11.x * wx * wy) * 255.0f;
+
+        float v_interpolated = (uv00.y * (1 - wx) * (1 - wy) +
+                                uv01.y * wx * (1 - wy) +
+                                uv10.y * (1 - wx) * wy +
+                                uv11.y * wx * wy) * 255.0f;
 
         // Write interleaved UV to destination
         dst_uv[chroma_dst_y * dst_width + chroma_dst_x * 2] = (uint8_t)(u_interpolated + 0.5f);
@@ -110,16 +110,14 @@ __global__ void resize_nv12_kernel_bilinear(
 }
 
 CUDAImageResizerBilinear::CUDAImageResizerBilinear(const std::shared_ptr<nvidia::NVidiaMemoryPool>& pool,
-                                                   size_t max_src_buffer_size, size_t max_dst_buffer_size)
+                                                   size_t max_dst_buffer_size)
 {
-    max_src_size = max_src_buffer_size;
     max_dst_size = max_dst_buffer_size;
 
-    // Allocate GPU buffers
-    d_src_buffer = pool->allocate(max_src_size);
+    // Allocate GPU buffer
     d_dst_buffer = pool->allocate(max_dst_size);
 
-    if (!d_src_buffer || !d_dst_buffer) {
+    if (!!d_dst_buffer) {
         printf("CUDA memory allocation failed\n");
         exit(1);
     }
@@ -129,36 +127,22 @@ CUDAImageResizerBilinear::~CUDAImageResizerBilinear()
 {
 }
 
-bool CUDAImageResizerBilinear::resizeNV12(uint8_t* src_nv12_buffer, uint8_t* dst_nv12_buffer,
+bool CUDAImageResizerBilinear::resizeNV12(cudaTextureObject_t tex_y, cudaTextureObject_t tex_uv,
+                                          uint8_t* dst_nv12_buffer,
                                           int src_width, int src_height,
                                           int dst_width, int dst_height)
 {
-
     // Calculate buffer sizes
-    size_t src_total_size = src_width * src_height * 3 / 2; // NV12 is 1.5x Y plane
     size_t dst_total_size = dst_width * dst_height * 3 / 2;
 
-    if (src_total_size > max_src_size || dst_total_size > max_dst_size) {
+    if (dst_total_size > max_dst_size) {
         fprintf(stderr, "Buffer size exceeds allocated GPU memory\n");
         return false;
     }
 
     // Calculate plane offsets
-    size_t src_y_offset = 0;
-    size_t src_uv_offset = src_width * src_height;
-
     size_t dst_y_offset = 0;
     size_t dst_uv_offset = dst_width * dst_height;
-
-    // Copy source data to GPU
-    cudaError_t cuda_result = cudaMemcpy(d_src_buffer.void_ptr(),
-                                         src_nv12_buffer,
-                                         src_total_size,
-                                         cudaMemcpyHostToDevice);
-    if (cuda_result != cudaSuccess) {
-        fprintf(stderr, "CUDA memcpy to device failed: %d\n", cuda_result);
-        return false;
-    }
 
     // Calculate aspect-ratio-preserving scale and crop offsets
     float scale_x_factor = (float)dst_width / (float)src_width;
@@ -178,14 +162,13 @@ bool CUDAImageResizerBilinear::resizeNV12(uint8_t* src_nv12_buffer, uint8_t* dst
 
     // Launch resize kernel
     resize_nv12_kernel_bilinear<<<gridSize, blockSize>>>(
-        d_src_buffer.uint8_ptr(),
+        tex_y,
+        tex_uv,
         d_dst_buffer.uint8_ptr(),
         src_width,
         src_height,
         dst_width,
         dst_height,
-        src_y_offset,
-        src_uv_offset,
         dst_y_offset,
         dst_uv_offset,
         crop_offset_x,
@@ -194,7 +177,7 @@ bool CUDAImageResizerBilinear::resizeNV12(uint8_t* src_nv12_buffer, uint8_t* dst
         );
 
     // Check for kernel launch errors
-    cuda_result = cudaGetLastError();
+    cudaError_t cuda_result = cudaGetLastError();
     if (cuda_result != cudaSuccess) {
         fprintf(stderr, "CUDA kernel launch failed: %s\n", cudaGetErrorString(cuda_result));
         return false;

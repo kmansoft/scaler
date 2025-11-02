@@ -27,20 +27,17 @@ __device__ float lanczos_weight(float x, int a = 3)
 }
 
 __global__ void resize_nv12_kernel_lanczos(
-    const uint8_t* src_buffer, uint8_t* dst_buffer,
+    cudaTextureObject_t tex_y, cudaTextureObject_t tex_uv,
+    uint8_t* dst_buffer,
     int src_width, int src_height,
     int dst_width, int dst_height,
-    size_t src_y_offset, size_t src_uv_offset,
     size_t dst_y_offset, size_t dst_uv_offset,
     float crop_offset_x, float crop_offset_y, float inv_scale)
 {
     int dst_x_coord = blockIdx.x * blockDim.x + threadIdx.x;
     int dst_y_coord = blockIdx.y * blockDim.y + threadIdx.y;
 
-    // Get plane pointers
-    auto src_y = src_buffer + src_y_offset;
-    auto src_uv = src_buffer + src_uv_offset;
-
+    // Get destination plane pointers
     auto dst_y = dst_buffer + dst_y_offset;
     auto dst_uv = dst_buffer + dst_uv_offset;
 
@@ -62,18 +59,19 @@ __global__ void resize_nv12_kernel_lanczos(
         float sum = 0.0f;
         for (int j = 0; j < 2 * a; j++) {
             for (int i = 0; i < 2 * a; i++) {
-                int x_pos = x_base + i;
-                int y_pos = y_base + j;
+                float x_pos = x_base + i + 0.5f;  // Add 0.5 for pixel center
+                float y_pos = y_base + j + 0.5f;
 
-                // Clamp coordinates to image bounds
-                x_pos = max(0, min(x_pos, src_width - 1));
-                y_pos = max(0, min(y_pos, src_height - 1));
+                // Convert to normalized texture coordinates [0, 1]
+                float tex_x = x_pos / (float)src_width;
+                float tex_y = y_pos / (float)src_height;
 
                 float weight_x = lanczos_weight(dx - (i - (a - 1)), a);
                 float weight_y = lanczos_weight(dy - (j - (a - 1)), a);
 
-                uint8_t pixel = src_y[y_pos * src_width + x_pos];
-                sum += pixel * weight_x * weight_y;
+                // Sample texture (returns normalized float in [0, 1])
+                float pixel = tex2D<float>(tex_y, tex_x, tex_y);
+                sum += pixel * 255.0f * weight_x * weight_y;
             }
         }
 
@@ -99,39 +97,27 @@ __global__ void resize_nv12_kernel_lanczos(
         float dx = src_chroma_x - floorf(src_chroma_x);
         float dy = src_chroma_y - floorf(src_chroma_y);
 
-        // U component Lanczos interpolation (NV12: interleaved, U at even indices)
+        // Lanczos interpolation for UV components
         float u_sum = 0.0f;
-        for (int j = 0; j < 2 * a; j++) {
-            for (int i = 0; i < 2 * a; i++) {
-                int x_pos = x_base + i;
-                int y_pos = y_base + j;
-
-                x_pos = max(0, min(x_pos, chroma_src_width - 1));
-                y_pos = max(0, min(y_pos, chroma_src_height - 1));
-
-                float weight_x = lanczos_weight(dx - (i - (a - 1)), a);
-                float weight_y = lanczos_weight(dy - (j - (a - 1)), a);
-
-                uint8_t pixel = src_uv[y_pos * src_width + x_pos * 2];
-                u_sum += pixel * weight_x * weight_y;
-            }
-        }
-
-        // V component Lanczos interpolation (NV12: interleaved, V at odd indices)
         float v_sum = 0.0f;
+
         for (int j = 0; j < 2 * a; j++) {
             for (int i = 0; i < 2 * a; i++) {
-                int x_pos = x_base + i;
-                int y_pos = y_base + j;
+                float x_pos = x_base + i + 0.5f;  // Add 0.5 for pixel center
+                float y_pos = y_base + j + 0.5f;
 
-                x_pos = max(0, min(x_pos, chroma_src_width - 1));
-                y_pos = max(0, min(y_pos, chroma_src_height - 1));
+                // Convert to normalized texture coordinates [0, 1]
+                float tex_x = x_pos / (float)chroma_src_width;
+                float tex_y = y_pos / (float)chroma_src_height;
 
                 float weight_x = lanczos_weight(dx - (i - (a - 1)), a);
                 float weight_y = lanczos_weight(dy - (j - (a - 1)), a);
 
-                uint8_t pixel = src_uv[y_pos * src_width + x_pos * 2 + 1];
-                v_sum += pixel * weight_x * weight_y;
+                // Sample texture (returns float2 with U and V in [0, 1])
+                float2 uv_pixel = tex2D<float2>(tex_uv, tex_x, tex_y);
+
+                u_sum += uv_pixel.x * 255.0f * weight_x * weight_y;
+                v_sum += uv_pixel.y * 255.0f * weight_x * weight_y;
             }
         }
 
@@ -144,16 +130,14 @@ __global__ void resize_nv12_kernel_lanczos(
 }
 
 CUDAImageResizerLanczos::CUDAImageResizerLanczos(const std::shared_ptr<nvidia::NVidiaMemoryPool>& pool,
-                                                 size_t max_src_buffer_size, size_t max_dst_buffer_size)
+                                                 size_t max_dst_buffer_size)
 {
-    max_src_size = max_src_buffer_size;
     max_dst_size = max_dst_buffer_size;
 
-    // Allocate GPU buffers
-    d_src_buffer = pool->allocate(max_src_size);
+    // Allocate GPU buffer
     d_dst_buffer = pool->allocate(max_dst_size);
 
-    if (!d_src_buffer || !d_dst_buffer) {
+    if (!d_dst_buffer) {
         printf("CUDA memory allocation failed\n");
         exit(1);
     }
@@ -163,36 +147,22 @@ CUDAImageResizerLanczos::~CUDAImageResizerLanczos()
 {
 }
 
-bool CUDAImageResizerLanczos::resizeNV12(uint8_t* src_nv12_buffer, uint8_t* dst_nv12_buffer,
+bool CUDAImageResizerLanczos::resizeNV12(cudaTextureObject_t tex_y, cudaTextureObject_t tex_uv,
+                                         uint8_t* dst_nv12_buffer,
                                          int src_width, int src_height,
                                          int dst_width, int dst_height)
 {
-
     // Calculate buffer sizes
-    size_t src_total_size = src_width * src_height * 3 / 2; // NV12 is 1.5x Y plane
     size_t dst_total_size = dst_width * dst_height * 3 / 2;
 
-    if (src_total_size > max_src_size || dst_total_size > max_dst_size) {
+    if (dst_total_size > max_dst_size) {
         fprintf(stderr, "Buffer size exceeds allocated GPU memory\n");
         return false;
     }
 
     // Calculate plane offsets
-    size_t src_y_offset = 0;
-    size_t src_uv_offset = src_width * src_height;
-
     size_t dst_y_offset = 0;
     size_t dst_uv_offset = dst_width * dst_height;
-
-    // Copy source data to GPU
-    cudaError_t cuda_result = cudaMemcpy(d_src_buffer.void_ptr(),
-                                         src_nv12_buffer,
-                                         src_total_size,
-                                         cudaMemcpyHostToDevice);
-    if (cuda_result != cudaSuccess) {
-        fprintf(stderr, "CUDA memcpy to device failed: %d\n", cuda_result);
-        return false;
-    }
 
     // Calculate aspect-ratio-preserving scale and crop offsets
     float scale_x_factor = (float)dst_width / (float)src_width;
@@ -212,14 +182,13 @@ bool CUDAImageResizerLanczos::resizeNV12(uint8_t* src_nv12_buffer, uint8_t* dst_
 
     // Launch resize kernel
     resize_nv12_kernel_lanczos<<<gridSize, blockSize>>>(
-        d_src_buffer.uint8_ptr(),
+        tex_y,
+        tex_uv,
         d_dst_buffer.uint8_ptr(),
         src_width,
         src_height,
         dst_width,
         dst_height,
-        src_y_offset,
-        src_uv_offset,
         dst_y_offset,
         dst_uv_offset,
         crop_offset_x,
@@ -228,7 +197,7 @@ bool CUDAImageResizerLanczos::resizeNV12(uint8_t* src_nv12_buffer, uint8_t* dst_
         );
 
     // Check for kernel launch errors
-    cuda_result = cudaGetLastError();
+    cudaError_t cuda_result = cudaGetLastError();
     if (cuda_result != cudaSuccess) {
         fprintf(stderr, "CUDA kernel launch failed: %s\n", cudaGetErrorString(cuda_result));
         return false;
