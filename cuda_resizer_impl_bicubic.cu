@@ -46,7 +46,9 @@ __global__ void resize_nv12_kernel_bicubic(
         float dy = src_y_f - floorf(src_y_f);
 
         float sum = 0.0f;
+        #pragma unroll
         for (int j = 0; j < 4; j++) {
+            #pragma unroll
             for (int i = 0; i < 4; i++) {
                 float x_pos = x_base + i + 0.5f; // Add 0.5 for pixel center
                 float y_pos = y_base + j + 0.5f;
@@ -90,7 +92,9 @@ __global__ void resize_nv12_kernel_bicubic(
         float u_sum = 0.0f;
         float v_sum = 0.0f;
 
+        #pragma unroll
         for (int j = 0; j < 4; j++) {
+            #pragma unroll
             for (int i = 0; i < 4; i++) {
                 float x_pos = x_base + i + 0.5f; // Add 0.5 for pixel center
                 float y_pos = y_base + j + 0.5f;
