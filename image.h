@@ -1,6 +1,6 @@
 #pragma once
 
-#include <memory>
+#include <c++/12/memory>
 #include <cstdint>
 #include <functional>
 

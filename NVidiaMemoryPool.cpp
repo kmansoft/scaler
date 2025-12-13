@@ -198,7 +198,7 @@ void NVidiaMemoryPool::init()
         return;
     }
 
-    cu_res = cuDevicePrimaryCtxRetain(&context_, device);
+    cu_res = cuCtxCreate(&context_, 0, device);
     if (cu_res != CUDA_SUCCESS) {
         // ERROR
         return;
