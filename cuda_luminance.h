@@ -16,4 +16,6 @@ private:
     const size_t width_;
     const size_t height_;
     CUstream stream_;
+    unsigned int* d_block_sums_;
+    unsigned long long* d_final_sum_;
 };

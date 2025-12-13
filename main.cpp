@@ -93,7 +93,12 @@ void test_total_luminance_cuda(const nvidia::NVidiaMemoryBlock& block)
 
     uint64_t total_total = 0;
     for (unsigned i = 0; i < kIterationCount; i++) {
-        total_total += compute_total_luminance_cuda(luminance, block);
+        const auto total_now = compute_total_luminance_cuda(luminance, block);
+        if (total != total_now) {
+            printf("Error computing luminance with CUDA\n");
+            exit(1);
+        }
+        total_total += total_now;
     }
     const auto ms1 = std::chrono::steady_clock::now();
     const auto ms_per_iter =
