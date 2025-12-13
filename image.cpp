@@ -2,9 +2,11 @@
 
 #include <cstdint>
 
-Image::Image(int width, int height, uint8_t* ptr,
-             const Deleter& deleter)
-    : width_(width), height_(height), ptr_(ptr), deleter_(deleter)
+Image::Image(int width, int height, uint8_t* ptr, const Deleter& deleter)
+    : width_(width)
+    , height_(height)
+    , ptr_(ptr)
+    , deleter_(deleter)
 {
 }
 
@@ -30,6 +32,16 @@ void Image::get_planes(uint8_t* plane[4], int offset[4])
     offset[3] = 0;
 }
 
+std::shared_ptr<ImageCUDA> Image::get_image_cuda() const
+{
+    return image_cuda_;
+}
+
+void Image::set_image_cuda(const std::shared_ptr<ImageCUDA>& image)
+{
+    image_cuda_ = image;
+}
+
 int Image::image_size(int width, int height)
 {
     const auto y_size = width * height;
@@ -37,4 +49,3 @@ int Image::image_size(int width, int height)
 
     return y_size + uv_size + uv_size;
 }
-

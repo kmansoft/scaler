@@ -1,8 +1,8 @@
 cmake_minimum_required(VERSION 3.22)
 
-project(scalertest CXX CUDA)
+project(scaler CXX CUDA)
 
-add_executable(scalertest
+add_executable(scaler
 		main.cpp
 		jpeg_util.cpp
 		jpeg_util.h
@@ -27,12 +27,12 @@ add_executable(scalertest
 		NVidiaMemoryPool.cpp
 )
 
-target_include_directories(scalertest
+target_include_directories(scaler
 		PRIVATE
 		./nvidia_headers
 )
 
-target_link_libraries(scalertest
+target_link_libraries(scaler
 		PRIVATE
 		turbojpeg
 		swscale

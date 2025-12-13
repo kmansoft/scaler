@@ -1,17 +1,17 @@
+#include "image.h"
 #include "jpeg_util.h"
 #include "resizer_cuda.h"
 #include "resizer_sw.h"
-#include "image.h"
 
 #include <chrono>
+#include <cinttypes>
 #include <cstdio>
-#include <string>
 #include <cstring>
+#include <string>
 
 extern "C" {
 
 #include "libswscale/swscale.h"
-
 }
 
 std::vector<std::shared_ptr<Image>> g_image_list;
@@ -22,12 +22,7 @@ void write_output(const std::shared_ptr<Image>& image, const char* filename)
     int offset[4];
     image->get_planes(plane, offset);
 
-    if (!encodeNV12ToJPEG(plane[0],
-                          image->get_width(),
-                          image->get_height(),
-                          offset[0],
-                          offset[1],
-                          filename)) {
+    if (!encodeNV12ToJPEG(plane[0], image->get_width(), image->get_height(), offset[0], offset[1], filename)) {
         printf("Error writing output image\n");
         exit(1);
     }
@@ -37,6 +32,41 @@ void usage_and_exit()
 {
     printf("Usage: scalertest [-w] [-h] type input_jpeg\n");
     exit(1);
+}
+
+uint64_t compute_total_luminance_sw(const uint8_t* nv12_buffer, int width, int height)
+{
+    uint64_t total = 0;
+    for (int y = 0; y < height; y++) {
+        for (int x = 0; x < width; x++) {
+            total += nv12_buffer[y * width + x];
+        }
+    }
+    return total;
+}
+
+void test_total_luminance_sw(const uint8_t* nv12_buffer, int width, int height)
+{
+    const auto total = compute_total_luminance_sw(nv12_buffer, width, height);
+    const auto average = static_cast<double>(total) / (width * height);
+    printf("Luminance (SW): total = %" PRIu64 ", average = %.2f"
+           "\n",
+           total,
+           average);
+
+    uint64_t total_total = 0;
+
+    const auto kIterationCount = 1000u;
+    const auto ms0 = std::chrono::steady_clock::now();
+
+    for (unsigned i = 0; i < kIterationCount; i++) {
+        total_total += compute_total_luminance_sw(nv12_buffer, width, height);
+    }
+    const auto ms1 = std::chrono::steady_clock::now();
+    const auto ms_per_iter =
+        std::chrono::duration_cast<std::chrono::microseconds>(ms1 - ms0).count() / (kIterationCount * 1000.0);
+
+    printf("Time per iteration: %.2f ms\n", ms_per_iter);
 }
 
 int main(int argc, char* argv[])
@@ -92,7 +122,6 @@ int main(int argc, char* argv[])
 
     write_output(source, "source.jpeg");
 
-
     int output_width = 1280;
     int output_height = 720;
 
@@ -116,18 +145,26 @@ int main(int argc, char* argv[])
         resizer = std::make_shared<ResizerSW>(width, height, output_width, output_height, SWS_LANCZOS);
     } else if (resizer_type == "cuda_bilinear") {
         std::printf("Using CUDA resizer with BILINEAR filtering\n");
-        resizer = std::make_shared<ResizerCUDA>(width, height, output_width, output_height, ResizerCUDA::Algo::kBilinear);
+        resizer =
+            std::make_shared<ResizerCUDA>(width, height, output_width, output_height, ResizerCUDA::Algo::kBilinear);
     } else if (resizer_type == "cuda_bicubic") {
         std::printf("Using CUDA resizer with BICIBIC filtering\n");
-        resizer = std::make_shared<ResizerCUDA>(width, height, output_width, output_height, ResizerCUDA::Algo::kBicubic);
+        resizer =
+            std::make_shared<ResizerCUDA>(width, height, output_width, output_height, ResizerCUDA::Algo::kBicubic);
     } else if (resizer_type == "cuda_lanczos") {
         std::printf("Using CUDA resizer with LANCZOS filtering\n");
-        resizer = std::make_shared<ResizerCUDA>(width, height, output_width, output_height, ResizerCUDA::Algo::kLanczos);
+        resizer =
+            std::make_shared<ResizerCUDA>(width, height, output_width, output_height, ResizerCUDA::Algo::kLanczos);
     } else {
         std::printf("Unknown resizer type: %s\n", resizer_type.c_str());
         return 1;
     }
 
+    // Test total luminance in software
+    test_total_luminance_sw(nv12_buffer, width, height);
+ // Test total luminance using CUDA
+
+    // Test resizing
     const auto kIterationCount = 1000;
     const auto ms0 = std::chrono::steady_clock::now();
 
@@ -142,11 +179,11 @@ int main(int argc, char* argv[])
 
     const auto ms1 = std::chrono::steady_clock::now();
 
-    const auto time_taken_usec = static_cast<double>(std::chrono::duration_cast<std::chrono::microseconds>(ms1 - ms0).
-        count());
+    const auto time_taken_usec =
+        static_cast<double>(std::chrono::duration_cast<std::chrono::microseconds>(ms1 - ms0).count());
     const auto time_per_usec = time_taken_usec / kIterationCount;
 
-    std::printf("Time total for %d iterations: %.2f\n", kIterationCount, time_taken_usec / 1000.0);
+    std::printf("Resize: total for %d iterations: %.2f ms\n", kIterationCount, time_taken_usec / 1000.0);
     std::printf("Time per iteration: %.2f ms\n", time_per_usec / 1000.0);
 
     {
