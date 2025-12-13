@@ -1,5 +1,7 @@
 cmake_minimum_required(VERSION 3.22)
 
+set(CMAKE_CUDA_ARCHITECTURES 89)
+
 project(scaler CXX CUDA)
 
 add_executable(scaler
@@ -31,7 +33,7 @@ add_executable(scaler
 
 target_include_directories(scaler
         PRIVATE
-        ./nvidia_headers
+        ${CMAKE_CUDA_TOOLKIT_INCLUDE_DIRECTORIES}
 )
 
 target_link_libraries(scaler
