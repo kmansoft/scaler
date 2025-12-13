@@ -1,3 +1,4 @@
+#include "cuda_luminance.h"
 #include "image.h"
 #include "jpeg_util.h"
 #include "resizer_cuda.h"
@@ -54,13 +55,45 @@ void test_total_luminance_sw(const uint8_t* nv12_buffer, int width, int height)
            total,
            average);
 
-    uint64_t total_total = 0;
-
-    const auto kIterationCount = 1000u;
+    constexpr auto kIterationCount = 1000u;
     const auto ms0 = std::chrono::steady_clock::now();
 
+    uint64_t total_total = 0;
     for (unsigned i = 0; i < kIterationCount; i++) {
         total_total += compute_total_luminance_sw(nv12_buffer, width, height);
+    }
+    const auto ms1 = std::chrono::steady_clock::now();
+    const auto ms_per_iter =
+        std::chrono::duration_cast<std::chrono::microseconds>(ms1 - ms0).count() / (kIterationCount * 1000.0);
+
+    printf("Time per iteration: %.2f ms\n", ms_per_iter);
+}
+
+uint64_t compute_total_luminance_cuda(const std::shared_ptr<CUDAImageLuminance>& luminance,
+                                      const nvidia::NVidiaMemoryBlock& block)
+{
+    return luminance->total_luminance(block);
+}
+
+void test_total_luminance_cuda(const nvidia::NVidiaMemoryBlock& block)
+{
+    const auto luminance = std::make_shared<CUDAImageLuminance>(block.width(), block.height());
+
+    const auto width = block.width();
+    const auto height = block.height();
+    const auto total = compute_total_luminance_cuda(luminance, block);
+    const auto average = static_cast<double>(total) / (width * height);
+    printf("Luminance (CUDA): total = %" PRIu64 ", average = %.2f"
+           "\n",
+           total,
+           average);
+
+    constexpr auto kIterationCount = 1000u;
+    const auto ms0 = std::chrono::steady_clock::now();
+
+    uint64_t total_total = 0;
+    for (unsigned i = 0; i < kIterationCount; i++) {
+        total_total += compute_total_luminance_cuda(luminance, block);
     }
     const auto ms1 = std::chrono::steady_clock::now();
     const auto ms_per_iter =
@@ -160,10 +193,6 @@ int main(int argc, char* argv[])
         return 1;
     }
 
-    // Test total luminance in software
-    test_total_luminance_sw(nv12_buffer, width, height);
- // Test total luminance using CUDA
-
     // Test resizing
     const auto kIterationCount = 1000;
     const auto ms0 = std::chrono::steady_clock::now();
@@ -194,6 +223,16 @@ int main(int argc, char* argv[])
 
         g_image_list.push_back(dest);
         write_output(dest, "output.jpeg");
+    }
+
+    // Test total luminance in software
+
+    test_total_luminance_sw(nv12_buffer, width, height);
+
+    // Test total luminance using cuda
+
+    if (ResizerCUDA::is_enabled()) {
+        test_total_luminance_cuda(source->get_image_cuda()->get_block());
     }
 
     return 0;
