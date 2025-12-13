@@ -8,6 +8,7 @@
 #include <cinttypes>
 #include <cstdio>
 #include <cstring>
+#include <emmintrin.h>
 #include <string>
 
 extern "C" {
@@ -38,11 +39,33 @@ void usage_and_exit()
 uint64_t compute_total_luminance_sw(const uint8_t* nv12_buffer, int width, int height)
 {
     uint64_t total = 0;
-    for (int y = 0; y < height; y++) {
-        for (int x = 0; x < width; x++) {
-            total += nv12_buffer[y * width + x];
-        }
+    const int total_pixels = width * height;
+    int i = 0;
+
+    // SSE2 - process 16 pixels at a time using SIMD
+    const int simd_end = total_pixels - total_pixels % 16;
+    __m128i zero = _mm_setzero_si128();
+    __m128i sum = _mm_setzero_si128();
+
+    for (; i < simd_end; i += 16) {
+        // Load 16 uint8_t pixels
+        __m128i pixels = _mm_loadu_si128(reinterpret_cast<const __m128i*>(nv12_buffer + i));
+        // Sum of Absolute Differences against zero = sum of bytes
+        // This produces two 64-bit sums (lower 8 bytes, upper 8 bytes)
+        __m128i sad = _mm_sad_epu8(pixels, zero);
+        sum = _mm_add_epi64(sum, sad);
     }
+
+    // Extract the two 64-bit sums from the SSE register
+    uint64_t sse_sum[2];
+    _mm_storeu_si128(reinterpret_cast<__m128i*>(sse_sum), sum);
+    total = sse_sum[0] + sse_sum[1];
+
+    // Handle remaining pixels with scalar code
+    for (; i < total_pixels; i++) {
+        total += nv12_buffer[i];
+    }
+
     return total;
 }
 
