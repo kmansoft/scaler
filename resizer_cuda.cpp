@@ -36,14 +36,23 @@ void cuda_init_once()
     }
     g_cuda_init_done = true;
 
-    if (cuInit(0) != CUDA_SUCCESS) {
-        printf("Error initializing CUDA\n");
+    CUresult cu_res;
+
+    cu_res = cuInit(0);
+    if (cu_res != CUDA_SUCCESS) {
+        printf("Error initializing CUDA: %d\n, cu_res");
         exit(1);
     }
 
     int device_count = 0;
-    if (cuDeviceGetCount(&device_count) != CUDA_SUCCESS || device_count == 0) {
-        printf("Error initializing CUDA\n");
+    cu_res = cuDeviceGetCount(&device_count);
+    if (cu_res != CUDA_SUCCESS) {
+        printf("Error getting CUDA device count: %d\n", cu_res);
+        exit(1);
+    }
+
+    if (device_count == 0) {
+        printf("There are no CUDA devices\n");
         exit(1);
     }
 
@@ -54,18 +63,25 @@ void cuda_init_once()
         }
     }
 
-    if (cuDeviceGet(&g_cuda_device, 0) != CUDA_SUCCESS) {
-        printf("Error getting CUDA device\n");
+    cu_res = cuDeviceGet(&g_cuda_device, 0);
+    if (cu_res != CUDA_SUCCESS) {
+        printf("Error getting CUDA device: %d\n", cu_res);
         exit(1);
     }
 
-    if (cuDevicePrimaryCtxRetain(&g_cuda_context, g_cuda_device) != CUDA_SUCCESS) {
-        printf("Error getting CUDA context\n");
+#if CUDA_VERSION >= 13000
+    cu_res = cuCtxCreate(&g_cuda_context, nullptr, 0, g_cuda_device);
+#else
+    cu_res = cuCtxCreate(&g_cuda_context, g_cuda_device)
+#endif
+    if (cu_res != CUDA_SUCCESS) {
+        printf("Error creating CUDA context: %d\n", cu_res);
         exit(1);
     }
 
-    if (cuCtxSetCurrent(g_cuda_context) != CUDA_SUCCESS) {
-        printf("Error setting CUDA context\n");
+    cu_res = cuCtxSetCurrent(g_cuda_context);
+    if (cu_res != CUDA_SUCCESS) {
+        printf("Error setting CUDA context as current: %d\n", cu_res);
         exit(1);
     }
 
@@ -75,10 +91,9 @@ void cuda_init_once()
         decodeCaps.eChromaFormat = cudaVideoChromaFormat_420;
         decodeCaps.nBitDepthMinus8 = 0; // 8-bit
 
-        CUresult result = cuvidGetDecoderCaps(&decodeCaps);
-
-        if (result == CUDA_SUCCESS && decodeCaps.bIsSupported) {
-            printf("Codec supported: %4s, max_width=%d, max_height=%d, num_decoder=%d\n",
+        cu_res = cuvidGetDecoderCaps(&decodeCaps);
+        if (cu_res == CUDA_SUCCESS && decodeCaps.bIsSupported) {
+            printf("Decoder supported: %4s, max_width=%d, max_height=%d, num_decoder=%d\n",
                    codec.name,
                    decodeCaps.nMaxWidth,
                    decodeCaps.nMaxHeight,
