@@ -36,7 +36,42 @@ void usage_and_exit()
     exit(1);
 }
 
-uint64_t compute_total_luminance_sw(const uint8_t* nv12_buffer, int width, int height)
+uint64_t compute_total_luminance_sw_naive(const uint8_t* nv12_buffer, int width, int height)
+{
+    uint64_t total = 0;
+    const int total_pixels = width * height;
+
+    for (int i = 0; i < total_pixels; i += 1) {
+        total += nv12_buffer[i];
+    }
+
+    return total;
+}
+
+void test_total_luminance_sw_naive(const uint8_t* nv12_buffer, int width, int height)
+{
+    const auto total = compute_total_luminance_sw_naive(nv12_buffer, width, height);
+    const auto average = static_cast<double>(total) / (width * height);
+    printf("Luminance (SW naive): total = %" PRIu64 ", average = %.2f"
+           "\n",
+           total,
+           average);
+
+    constexpr auto kIterationCount = 1000u;
+    const auto ms0 = std::chrono::steady_clock::now();
+
+    uint64_t total_total = 0;
+    for (unsigned i = 0; i < kIterationCount; i++) {
+        total_total += compute_total_luminance_sw_naive(nv12_buffer, width, height);
+    }
+    const auto ms1 = std::chrono::steady_clock::now();
+    const auto ms_per_iter =
+        std::chrono::duration_cast<std::chrono::microseconds>(ms1 - ms0).count() / (kIterationCount * 1000.0);
+
+    printf("Time per iteration: %.2f ms\n", ms_per_iter);
+}
+
+uint64_t compute_total_luminance_sw_sse(const uint8_t* nv12_buffer, int width, int height)
 {
     uint64_t total = 0;
     const int total_pixels = width * height;
@@ -69,11 +104,11 @@ uint64_t compute_total_luminance_sw(const uint8_t* nv12_buffer, int width, int h
     return total;
 }
 
-void test_total_luminance_sw(const uint8_t* nv12_buffer, int width, int height)
+void test_total_luminance_sw_sse(const uint8_t* nv12_buffer, int width, int height)
 {
-    const auto total = compute_total_luminance_sw(nv12_buffer, width, height);
+    const auto total = compute_total_luminance_sw_sse(nv12_buffer, width, height);
     const auto average = static_cast<double>(total) / (width * height);
-    printf("Luminance (SW): total = %" PRIu64 ", average = %.2f"
+    printf("Luminance (SW SSE): total = %" PRIu64 ", average = %.2f"
            "\n",
            total,
            average);
@@ -83,7 +118,7 @@ void test_total_luminance_sw(const uint8_t* nv12_buffer, int width, int height)
 
     uint64_t total_total = 0;
     for (unsigned i = 0; i < kIterationCount; i++) {
-        total_total += compute_total_luminance_sw(nv12_buffer, width, height);
+        total_total += compute_total_luminance_sw_sse(nv12_buffer, width, height);
     }
     const auto ms1 = std::chrono::steady_clock::now();
     const auto ms_per_iter =
@@ -253,9 +288,13 @@ int main(int argc, char* argv[])
         write_output(dest, "output.jpeg");
     }
 
-    // Test total luminance in software
+    // Test total luminance in software, naive
 
-    test_total_luminance_sw(nv12_buffer, width, height);
+    test_total_luminance_sw_naive(nv12_buffer, width, height);
+
+    // Test total luminance in software, with SSE
+
+    test_total_luminance_sw_sse(nv12_buffer, width, height);
 
     // Test total luminance using cuda
 
