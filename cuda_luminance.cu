@@ -2,14 +2,18 @@
 
 #include <cstdio>
 
-constexpr auto kBlockSize = 256u;
+constexpr auto kBlockSizeFirst = 256u;
+static_assert(kBlockSizeFirst <= 256u);
+
+constexpr auto kBlockSizeSecond = 128;
 
 // First kernel: Sum Y values within each block
 
 __global__ void sumNV12_Y_pitched(
     const unsigned char* nv12Data, size_t pitch, unsigned int* blockSums, unsigned int width, unsigned int height)
 {
-    __shared__ unsigned int sharedSums[kBlockSize];
+    // Since our block size is <= 256, the max value is 256 * 255 which fits in 16 bits
+    __shared__ unsigned short sharedSums[kBlockSizeFirst];
 
     const unsigned int tid = threadIdx.x;
     const unsigned int gid = blockIdx.x * blockDim.x + threadIdx.x;
@@ -31,7 +35,7 @@ __global__ void sumNV12_Y_pitched(
     __syncthreads();
 
     // Parallel reduction in shared memory
-    for (unsigned int stride = kBlockSize / 2; stride > 0; stride >>= 1) {
+    for (unsigned int stride = kBlockSizeFirst / 2; stride > 0; stride >>= 1) {
         if (tid < stride) {
             sharedSums[tid] += sharedSums[tid + stride];
         }
@@ -48,7 +52,7 @@ __global__ void sumNV12_Y_pitched(
 
 __global__ void reduceBlockSums(const unsigned int* blockSums, unsigned int numBlocks, unsigned long long* finalSum)
 {
-    __shared__ unsigned int sharedSums[kBlockSize];
+    __shared__ unsigned int sharedSums[kBlockSizeSecond];
 
     const unsigned int tid = threadIdx.x;
     const unsigned int gid = blockIdx.x * blockDim.x + threadIdx.x;
@@ -62,7 +66,7 @@ __global__ void reduceBlockSums(const unsigned int* blockSums, unsigned int numB
     __syncthreads();
 
     // Parallel reduction in shared memory
-    for (unsigned int stride = kBlockSize / 2; stride > 0; stride >>= 1) {
+    for (unsigned int stride = kBlockSizeSecond / 2; stride > 0; stride >>= 1) {
         if (tid < stride) {
             sharedSums[tid] += sharedSums[tid + stride];
         }
@@ -130,7 +134,7 @@ bool compute_total_cuda_luminance(CUDALuminanceState& state,
         state.width = width;
         state.height = height;
 
-        unsigned int gridSize = (totalPixels + kBlockSize - 1) / kBlockSize;
+        unsigned int gridSize = (totalPixels + kBlockSizeFirst - 1) / kBlockSizeFirst;
 
         if (cudaMalloc(&state.d_block_sums, gridSize * sizeof(unsigned int)) != cudaSuccess) {
             return false;
@@ -149,15 +153,16 @@ bool compute_total_cuda_luminance(CUDALuminanceState& state,
     cudaMemset(state.d_final_sum, 0, sizeof(unsigned long long));
 
     // First reduction: sum Y values within blocks
-    unsigned int firstGridSize = (totalPixels + kBlockSize - 1) / kBlockSize;
-    sumNV12_Y_pitched<<<firstGridSize, kBlockSize, 0, state.stream>>>(nv12, pitch, state.d_block_sums, width, height);
+    unsigned int firstGridSize = (totalPixels + kBlockSizeFirst - 1) / kBlockSizeFirst;
+    sumNV12_Y_pitched<<<firstGridSize, kBlockSizeFirst, 0, state.stream>>>(
+        nv12, pitch, state.d_block_sums, width, height);
     if (cudaGetLastError() != cudaSuccess) {
         return false;
     }
 
     // Second reduction: sum the block sums
-    unsigned int secondGridSize = (firstGridSize + kBlockSize - 1) / kBlockSize;
-    reduceBlockSums<<<secondGridSize, kBlockSize, 0, state.stream>>>(
+    unsigned int secondGridSize = (firstGridSize + kBlockSizeSecond - 1) / kBlockSizeSecond;
+    reduceBlockSums<<<secondGridSize, kBlockSizeSecond, 0, state.stream>>>(
         state.d_block_sums, firstGridSize, state.d_final_sum);
     if (cudaGetLastError() != cudaSuccess) {
         return false;
