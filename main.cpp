@@ -127,19 +127,23 @@ void test_total_luminance_sw_sse(const uint8_t* nv12_buffer, int width, int heig
     printf("Time per iteration: %.2f ms\n", ms_per_iter);
 }
 
-uint64_t compute_total_luminance_cuda(const std::shared_ptr<CUDAImageLuminance>& luminance,
-                                      const nvidia::NVidiaMemoryBlock& block)
+uint64_t compute_total_luminance_cuda(CUDALuminanceState& state, const nvidia::NVidiaMemoryBlock& block)
 {
-    return luminance->total_luminance(block);
+
+    uint64_t total = 0;
+    if (!compute_total_cuda_luminance(state, total, block.uint8_ptr(), block.width(), block.height(), block.pitch())) {
+        printf("Failed to compute total CUDA luminance");
+    }
+    return total;
 }
 
 void test_total_luminance_cuda(const nvidia::NVidiaMemoryBlock& block)
 {
-    const auto luminance = std::make_shared<CUDAImageLuminance>(block.width(), block.height());
+    CUDALuminanceState state;
 
     const auto width = block.width();
     const auto height = block.height();
-    const auto total = compute_total_luminance_cuda(luminance, block);
+    const auto total = compute_total_luminance_cuda(state, block);
     const auto average = static_cast<double>(total) / (width * height);
     printf("Luminance (CUDA): total = %" PRIu64 ", average = %.2f"
            "\n",
@@ -151,7 +155,7 @@ void test_total_luminance_cuda(const nvidia::NVidiaMemoryBlock& block)
 
     uint64_t total_total = 0;
     for (unsigned i = 0; i < kIterationCount; i++) {
-        const auto total_now = compute_total_luminance_cuda(luminance, block);
+        const auto total_now = compute_total_luminance_cuda(state, block);
         if (total != total_now) {
             printf("Error computing luminance with CUDA\n");
             exit(1);

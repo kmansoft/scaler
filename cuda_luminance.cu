@@ -75,63 +75,109 @@ __global__ void reduceBlockSums(const unsigned int* blockSums, unsigned int numB
     }
 }
 
-CUDAImageLuminance::CUDAImageLuminance(size_t width, size_t height)
-    : width_(width)
-    , height_(height)
-    , stream_(nullptr)
+CUDALuminanceState::~CUDALuminanceState()
 {
-    if (cudaStreamCreate(&stream_) != cudaSuccess) {
-        printf("Error creating CUDA stream\n");
-        exit(1);
+    if (d_block_sums) {
+        cudaFree(d_block_sums);
+        d_block_sums = nullptr;
     }
 
-    unsigned int totalPixels = width_ * height_;
-    unsigned int gridSize = (totalPixels + kBlockSize - 1) / kBlockSize;
+    if (d_final_sum) {
+        cudaFree(d_final_sum);
+        d_final_sum = nullptr;
+    }
 
-    if (cudaMalloc(&d_block_sums_, gridSize * sizeof(unsigned int)) != cudaSuccess ||
-        cudaMalloc(&d_final_sum_, sizeof(unsigned long long)) != cudaSuccess) {
-        printf("Error allocating CUDA memory\n");
-        exit(1);
+    if (stream) {
+        cudaStreamDestroy(stream);
+        stream = nullptr;
     }
 }
 
-CUDAImageLuminance::~CUDAImageLuminance()
+bool compute_total_cuda_luminance(CUDALuminanceState& state,
+                                  uint64_t& out_luminance,
+                                  const uint8_t* nv12,
+                                  uint32_t width,
+                                  uint32_t height,
+                                  uint32_t pitch)
 {
-    cudaFree(d_block_sums_);
-    cudaFree(d_final_sum_);
-    cudaStreamDestroy(stream_);
-    stream_ = nullptr;
-}
+    out_luminance = 0.0;
 
-uint64_t CUDAImageLuminance::total_luminance(const nvidia::NVidiaMemoryBlock& block) const
-{
-    if (width_ != block.width() || height_ != block.height()) {
-        printf("Error: image size does not match\n");
-        exit(1);
+    if (width == 0 || height == 0 || pitch == 0) {
+        return false;
     }
 
-    unsigned int totalPixels = width_ * height_;
+    // Create the stream
+    if (state.stream == nullptr) {
+        if (cudaStreamCreate(&state.stream) != cudaSuccess) {
+            return false;
+        }
+    }
+
+    // Update for new image size
+    unsigned int totalPixels = width * height;
+
+    if (state.width != width || state.height != height) {
+        if (state.d_block_sums) {
+            cudaFree(state.d_block_sums);
+            state.d_block_sums = nullptr;
+        }
+
+        if (state.d_final_sum) {
+            cudaFree(state.d_final_sum);
+            state.d_final_sum = nullptr;
+        }
+
+        state.width = width;
+        state.height = height;
+
+        unsigned int gridSize = (totalPixels + kBlockSize - 1) / kBlockSize;
+
+        if (cudaMalloc(&state.d_block_sums, gridSize * sizeof(unsigned int)) != cudaSuccess) {
+            return false;
+        }
+
+        if (cudaMalloc(&state.d_final_sum, sizeof(unsigned long long)) != cudaSuccess) {
+            return false;
+        }
+    }
+
+    if (state.d_block_sums == nullptr || state.d_final_sum == nullptr) {
+        return false;
+    }
 
     // Initial state
-    cudaMemset(d_final_sum_, 0, sizeof(unsigned long long));
-
-    const auto device_ptr = block.uint8_ptr();
-    const auto pitch = block.pitch();
+    cudaMemset(state.d_final_sum, 0, sizeof(unsigned long long));
 
     // First reduction: sum Y values within blocks
     unsigned int firstGridSize = (totalPixels + kBlockSize - 1) / kBlockSize;
-    sumNV12_Y_pitched<<<firstGridSize, kBlockSize, 0, stream_>>>(device_ptr, pitch, d_block_sums_, width_, height_);
+    sumNV12_Y_pitched<<<firstGridSize, kBlockSize, 0, state.stream>>>(nv12, pitch, state.d_block_sums, width, height);
+    if (cudaGetLastError() != cudaSuccess) {
+        return false;
+    }
 
     // Second reduction: sum the block sums
     unsigned int secondGridSize = (firstGridSize + kBlockSize - 1) / kBlockSize;
-    reduceBlockSums<<<secondGridSize, kBlockSize, 0, stream_>>>(d_block_sums_, firstGridSize, d_final_sum_);
+    reduceBlockSums<<<secondGridSize, kBlockSize, 0, state.stream>>>(
+        state.d_block_sums, firstGridSize, state.d_final_sum);
+    if (cudaGetLastError() != cudaSuccess) {
+        return false;
+    }
 
     // Synchronize
-    cudaStreamSynchronize(stream_);
+    cudaStreamSynchronize(state.stream);
+    if (cudaGetLastError() != cudaSuccess) {
+        return false;
+    }
 
     // Copy final result to host
     unsigned long long total_sum = 0;
-    cudaMemcpy(&total_sum, d_final_sum_, sizeof(unsigned long long), cudaMemcpyDeviceToHost);
+    cudaMemcpy(&total_sum, state.d_final_sum, sizeof(unsigned long long), cudaMemcpyDeviceToHost);
+    if (cudaGetLastError() != cudaSuccess) {
+        return false;
+    }
 
-    return total_sum;
+    // And return
+    out_luminance = total_sum;
+
+    return true;
 }
