@@ -201,7 +201,7 @@ void NVidiaMemoryPool::init()
 #if CUDA_VERSION >= 13000
     cu_res = cuCtxCreate(&context_, nullptr, 0, device);
 #else
-    cu_res = cuCtxCreate(&context_, device);
+    cu_res = cuCtxCreate(&context_, 0, device);
 #endif
     if (cu_res != CUDA_SUCCESS) {
         // ERROR

@@ -40,7 +40,7 @@ void cuda_init_once()
 
     cu_res = cuInit(0);
     if (cu_res != CUDA_SUCCESS) {
-        printf("Error initializing CUDA: %d\n, cu_res");
+        printf("Error initializing CUDA: %d\n", cu_res);
         exit(1);
     }
 
@@ -72,7 +72,7 @@ void cuda_init_once()
 #if CUDA_VERSION >= 13000
     cu_res = cuCtxCreate(&g_cuda_context, nullptr, 0, g_cuda_device);
 #else
-    cu_res = cuCtxCreate(&g_cuda_context, g_cuda_device)
+    cu_res = cuCtxCreate(&g_cuda_context, 0, g_cuda_device);
 #endif
     if (cu_res != CUDA_SUCCESS) {
         printf("Error creating CUDA context: %d\n", cu_res);
