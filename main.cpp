@@ -206,7 +206,7 @@ int main(int argc, char* argv[])
 
     // Read input file
     uint8_t* nv12_buffer = nullptr;
-    int width = 0, height = 0;
+    uint32_t width = 0, height = 0;
     size_t y_offset = 0, uv_offset = 0;
 
     if (!readJPEGToNV12(source_file.c_str(), &nv12_buffer, &width, &height, &y_offset, &uv_offset)) {

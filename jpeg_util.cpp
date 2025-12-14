@@ -12,7 +12,7 @@ extern "C" {
 }
 
 bool readJPEGToNV12(const char* filename, uint8_t** nv12_buffer,
-                    int* width, int* height,
+                    uint32_t* width, uint32_t* height,
                     size_t* y_offset, size_t* uv_offset)
 {
 
@@ -50,12 +50,13 @@ bool readJPEGToNV12(const char* filename, uint8_t** nv12_buffer,
     fclose(file);
 
     // Get image header information
+    int width_jpeg, height_jpeg;
     int subsamp, colorspace;
     if (tjDecompressHeader3(tj_decompress,
                             jpeg_buf.get(),
                             jpeg_size,
-                            width,
-                            height,
+                            &width_jpeg,
+                            &height_jpeg,
                             &subsamp,
                             &colorspace) != 0) {
         fprintf(stderr, "Failed to read JPEG header: %s\n", tjGetErrorStr());
@@ -64,13 +65,13 @@ bool readJPEGToNV12(const char* filename, uint8_t** nv12_buffer,
     }
 
     printf("Image: %dx%d, subsampling: %d, colorspace: %d\n",
-           *width,
-           *height,
+           width_jpeg,
+           height_jpeg,
            subsamp,
            colorspace);
 
     // Calculate buffer size needed for YUV420 data
-    unsigned long yuv_buf_size = tjBufSizeYUV2(*width, 1, *height, subsamp);
+    unsigned long yuv_buf_size = tjBufSizeYUV2(width_jpeg, 1, height_jpeg, subsamp);
     const auto yuv_buffer = std::make_unique<uint8_t[]>(yuv_buf_size);
     if (!yuv_buffer.get()) {
         fprintf(stderr, "YUV buffer allocation failed\n");
@@ -83,9 +84,9 @@ bool readJPEGToNV12(const char* filename, uint8_t** nv12_buffer,
                            jpeg_buf.get(),
                            jpeg_size,
                            yuv_buffer.get(),
-                           *width,
+                           width_jpeg,
                            1,
-                           *height,
+                           height_jpeg,
                            TJFLAG_ACCURATEDCT) != 0) {
         fprintf(stderr, "JPEG decompression failed: %s\n", tjGetErrorStr());
         tjDestroy(tj_decompress);
@@ -93,19 +94,19 @@ bool readJPEGToNV12(const char* filename, uint8_t** nv12_buffer,
     }
 
     // Calculate plane offsets in the continuous buffer
-    int nv12_y_size = *width * *height;
-    int nv12_uv_size = 2 * (*width / 2) * (*height / 2);
+    size_t nv12_y_size = width_jpeg * height_jpeg;
+    size_t nv12_uv_size = 2 * (width_jpeg / 2) * (height_jpeg / 2);
 
     *nv12_buffer = static_cast<uint8_t*>(malloc(nv12_y_size + nv12_uv_size));
     *y_offset = 0;
     *uv_offset = nv12_y_size;
 
     // Convert from YUV12 to NV12
-    const auto sws_context = sws_getContext(*width,
-                                            *height,
+    const auto sws_context = sws_getContext(width_jpeg,
+                                            height_jpeg,
                                             AV_PIX_FMT_YUV420P,
-                                            *width,
-                                            *height,
+                                            width_jpeg,
+                                            height_jpeg,
                                             AV_PIX_FMT_NV12,
                                             SWS_BILINEAR,
                                             nullptr,
@@ -115,35 +116,39 @@ bool readJPEGToNV12(const char* filename, uint8_t** nv12_buffer,
 
     const uint8_t* const src_planes[] = {
         yuv_buffer.get(),
-        yuv_buffer.get() + *width * *height,
-        yuv_buffer.get() + *width * *height + (*width / 2) * (*height / 2),
+        yuv_buffer.get() + width_jpeg * height_jpeg,
+        yuv_buffer.get() + width_jpeg * height_jpeg + (width_jpeg / 2) * (height_jpeg / 2),
     };
     const int src_strides[]{
-        *width,
-        *width / 2,
-        *width / 2
+        width_jpeg,
+        width_jpeg / 2,
+        width_jpeg / 2
     };
     uint8_t* const dst_planes[] = {
         *nv12_buffer,
         *nv12_buffer + nv12_y_size,
     };
     const int dst_strides[] = {
-        *width,
-        *width,
+        width_jpeg,
+        width_jpeg,
     };
 
     const auto converted_height = sws_scale(sws_context,
                                             src_planes,
                                             src_strides,
                                             0,
-                                            *height,
+                                            height_jpeg,
                                             dst_planes,
                                             dst_strides);
     (void)converted_height;
 
     printf("NV12 buffer created: %lu bytes\n", yuv_buf_size);
-    printf("Y  plane: offset %zu, size %d\n", *y_offset, nv12_y_size);
-    printf("UV plane: offset %zu, size %d\n", *uv_offset, nv12_uv_size);
+    printf("Y  plane: offset %zu, size %zu\n", *y_offset, nv12_y_size);
+    printf("UV plane: offset %zu, size %zu\n", *uv_offset, nv12_uv_size);
+
+    // Set return values
+    *width = width_jpeg;
+    *height = height_jpeg;
 
     // Cleanup
     tjDestroy(tj_decompress);
