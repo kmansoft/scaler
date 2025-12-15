@@ -40,10 +40,9 @@ uint64_t compute_total_luminance_sw_naive(const uint8_t* nv12_buffer, uint32_t w
 {
     uint64_t total = 0;
 
-    for (auto y = 0u; y < height; y++) {
-        const uint8_t* row = nv12_buffer + y * pitch;
-        for (auto x = 0u; x < width; x++) {
-            total += row[x];
+    for (auto x = 0u; x < width; x++) {
+        for (auto y = 0u; y < height; y++) {
+            total += nv12_buffer[y * pitch + x];
         }
     }
 
